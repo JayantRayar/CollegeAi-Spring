@@ -2,15 +2,17 @@ package com.collegeai.backend.controller;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.context.annotation.Lazy;
 import java.util.List;
 
 /**
- * Temporary controller used to verify
- * semantic search from ChromaDB.
+ * Test controller used to verify
+ * semantic search from ChromaDB in test environments.
  */
+@Profile("test")
 @RestController
 public class VectorStoreTestController {
 

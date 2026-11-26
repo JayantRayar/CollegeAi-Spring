@@ -18,6 +18,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DocumentService {
 
+    private static final long MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+    private static final byte[] PDF_MAGIC_BYTES = new byte[]{0x25, 0x50, 0x44, 0x46, 0x2D}; // %PDF-
+
     private final DocumentRepository documentRepository;
     private final CloudinaryService cloudinaryService;
 
@@ -43,7 +46,7 @@ public class DocumentService {
             MultipartFile file) {
 
         // Validate the file before uploading it.
-        validatePdf(file);
+        String sanitizedFilename = validatePdf(file);
 
         // Upload the PDF to Cloudinary.
         Map uploadResult =
@@ -54,7 +57,7 @@ public class DocumentService {
                 new Document();
 
         document.setOriginalFilename(
-                file.getOriginalFilename()
+                sanitizedFilename
         );
 
         document.setPublicId(
@@ -106,8 +109,16 @@ public class DocumentService {
     /**
      * Validates an uploaded PDF before
      * sending it to Cloudinary.
+     *
+     * Checks:
+     * 1. File presence and size bounds.
+     * 2. Filename validity and extension (.pdf).
+     * 3. MIME type conformance.
+     * 4. Magic byte signature (%PDF-).
+     *
+     * @return sanitized base filename without path traversal sequences
      */
-    private void validatePdf(
+    private String validatePdf(
             MultipartFile file) {
 
         // Check whether a file was actually provided.
@@ -118,26 +129,60 @@ public class DocumentService {
             );
         }
 
+        if (file.getSize() > MAX_UPLOAD_SIZE_BYTES) {
+            throw new DocumentUploadException(
+                    "PDF file exceeds the maximum allowable size of " +
+                    (MAX_UPLOAD_SIZE_BYTES / (1024 * 1024)) + " MB."
+            );
+        }
+
         // Get the original filename.
-        String filename =
-                file.getOriginalFilename();
+        String rawFilename = file.getOriginalFilename();
 
         // Make sure the filename exists.
-        if (filename == null ||
-                filename.isBlank()) {
+        if (rawFilename == null || rawFilename.isBlank()) {
 
             throw new DocumentUploadException(
                     "PDF filename is required."
             );
         }
 
+        // Sanitize filename to prevent directory traversal
+        String baseFilename = java.nio.file.Paths.get(rawFilename).getFileName().toString();
+        if (baseFilename.isBlank()) {
+            throw new DocumentUploadException("Invalid PDF filename.");
+        }
+
         // Check the file extension.
-        if (!filename.toLowerCase()
-                .endsWith(".pdf")) {
+        if (!baseFilename.toLowerCase().endsWith(".pdf")) {
 
             throw new DocumentUploadException(
                     "Only PDF files are allowed."
             );
         }
+
+        // Check Content-Type if available
+        String contentType = file.getContentType();
+        if (contentType != null && !contentType.isBlank()) {
+            String lowerType = contentType.toLowerCase().split(";")[0].trim();
+            if (!lowerType.equals("application/pdf") &&
+                !lowerType.equals("application/x-pdf") &&
+                !lowerType.equals("application/octet-stream")) {
+                throw new DocumentUploadException("Invalid content type for PDF: " + lowerType);
+            }
+        }
+
+        // Validate PDF magic bytes (%PDF-)
+        byte[] magic = new byte[PDF_MAGIC_BYTES.length];
+        try (java.io.InputStream is = file.getInputStream()) {
+            int read = is.read(magic);
+            if (read < PDF_MAGIC_BYTES.length || !java.util.Arrays.equals(magic, PDF_MAGIC_BYTES)) {
+                throw new DocumentUploadException("Uploaded file does not have a valid PDF header signature (%PDF-).");
+            }
+        } catch (java.io.IOException e) {
+            throw new DocumentUploadException("Failed to read uploaded file signature: " + e.getMessage());
+        }
+
+        return baseFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
     }
 }

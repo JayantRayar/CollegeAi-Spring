@@ -1,4 +1,6 @@
 import os
+import re
+import time
 import struct
 import logging
 from dotenv import load_dotenv
@@ -12,6 +14,31 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 24000   # Gemini TTS outputs 24 kHz PCM
 CHANNELS = 1          # Mono
 BITS_PER_SAMPLE = 16  # 16-bit PCM
+
+
+def clean_text_for_speech(text: str) -> str:
+    """
+    Cleans markdown formatting, links, and symbols from text so the
+    TTS synthesizer generates clean, natural spoken audio without reading formatting marks.
+    """
+    if not text:
+        return ""
+
+    # Replace markdown links [label](url) with just the label
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Replace URLs with "official website"
+    cleaned = re.sub(r"https?://\S+", "official website", cleaned)
+    # Strip markdown headers, bold, italics, code backticks, strikethrough, blockquotes
+    cleaned = re.sub(r"[*#_`~>]", "", cleaned)
+    # Replace markdown bullet points at start of line with a pause/comma
+    cleaned = re.sub(r"^\s*[-•+]\s+", "", cleaned, flags=re.MULTILINE)
+    # Remove source tags if present
+    cleaned = re.sub(r"\[SOURCE:\s*(?:PDF|GENERAL)\]", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\[(?:FOUND_IN_PDF|NOT_IN_PDF)\]", "", cleaned, flags=re.IGNORECASE)
+    # Normalize multiple whitespace / newlines to single space
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    return cleaned
 
 
 def _build_wav_header(pcm_data: bytes) -> bytes:
@@ -78,11 +105,16 @@ def generate_speech(text: str) -> bytes:
     Raises:
         RuntimeError: If Gemini TTS returns no audio data.
     """
-    logger.info("Generating TTS audio for text of length %d", len(text))
+    cleaned_text = clean_text_for_speech(text)
+    if not cleaned_text:
+        cleaned_text = text.strip()
+
+    logger.info("Generating TTS audio for text of length %d (cleaned length %d)", len(text), len(cleaned_text))
+    start_time = time.time()
 
     response = _client.models.generate_content(
         model="gemini-3.8-flash-lite-tts",
-        contents=text,
+        contents=cleaned_text,
         config=types.GenerateContentConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
@@ -100,8 +132,10 @@ def generate_speech(text: str) -> bytes:
             if part.inline_data and part.inline_data.data:
                 pcm_data = part.inline_data.data
                 wav_header = _build_wav_header(pcm_data)
+                elapsed_ms = int((time.time() - start_time) * 1000)
                 logger.info(
-                    "TTS audio generated: %d bytes PCM → %d bytes WAV",
+                    "TTS audio generated in %d ms: %d bytes PCM → %d bytes WAV",
+                    elapsed_ms,
                     len(pcm_data),
                     len(wav_header) + len(pcm_data)
                 )

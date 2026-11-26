@@ -1,1 +1,57 @@
 @import "tailwindcss";
+
+@font-face {
+  font-family: 'Liberation Sans';
+  font-style: normal;
+  font-weight: 400;
+  src: local('Liberation Sans'), local('Liberation Sans Regular'), local('Arimo'), url('https://fonts.gstatic.com/s/arimo/v28/P5sfzZCDf9_T_3IVlTKy7q4.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Liberation Sans';
+  font-style: normal;
+  font-weight: 700;
+  src: local('Liberation Sans Bold'), local('Liberation Sans'), local('Arimo Bold'), url('https://fonts.gstatic.com/s/arimo/v28/P5sfzZCDf9_T_3IVlT0y7q4.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Liberation Sans Bold';
+  font-style: normal;
+  font-weight: 700;
+  src: local('Liberation Sans Bold'), local('Liberation Sans'), local('Arimo Bold'), url('https://fonts.gstatic.com/s/arimo/v28/P5sfzZCDf9_T_3IVlT0y7q4.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DejaVu Sans Mono';
+  font-style: normal;
+  font-weight: 700;
+  src: local('DejaVu Sans Mono Bold'), local('DejaVu Sans Mono'), local('Cousine Bold'), url('https://fonts.gstatic.com/s/cousine/v26/dEvyYTh6Wzkz4s04bUUTbJ-Ycw.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DejaVu Sans Mono Bold';
+  font-style: normal;
+  font-weight: 700;
+  src: local('DejaVu Sans Mono Bold'), local('DejaVu Sans Mono'), local('Cousine Bold'), url('https://fonts.gstatic.com/s/cousine/v26/dEvyYTh6Wzkz4s04bUUTbJ-Ycw.woff2') format('woff2');
+}
+
+@theme {
+  --font-sans: "Liberation Sans", "Liberation Sans Regular", Arimo, system-ui, -apple-system, sans-serif;
+  --font-sans-bold: "Liberation Sans Bold", "Liberation Sans", Arimo, system-ui, sans-serif;
+  --font-mono: "DejaVu Sans Mono Bold", "DejaVu Sans Mono", Cousine, monospace;
+}
+
+body {
+  font-family: "Liberation Sans", "Liberation Sans Regular", Arimo, system-ui, -apple-system, sans-serif;
+  font-weight: 400;
+}
+
+h1, h2, h3, h4, h5, h6, .font-heading {
+  font-family: "Liberation Sans Bold", "Liberation Sans", Arimo, system-ui, sans-serif;
+  font-weight: 700;
+}
+
+code, pre, kbd, samp, .font-mono, .badge-mono, .status-pill, .mono-data {
+  font-family: "DejaVu Sans Mono Bold", "DejaVu Sans Mono", Cousine, monospace;
+  font-weight: 700;
+}

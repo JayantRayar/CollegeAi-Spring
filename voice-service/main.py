@@ -2,27 +2,35 @@
 College AI Voice Service
 ========================
 FastAPI service providing:
-  - POST /api/speech-to-text  — Groq Whisper speech-to-text
-  - POST /api/text-to-speech  — Gemini TTS text-to-speech
+  - POST /api/speech-to-text  — Groq Whisper speech-to-text (Authenticated)
+  - POST /api/text-to-speech  — Gemini TTS text-to-speech (Authenticated)
   - GET  /health              — Health check
   - GET  /                    — Service info
 
-Security notes:
+Security features:
+  - Bearer JWT token authentication on voice generation and transcription APIs.
+  - In-memory sliding-window rate limiting per client IP to prevent DoS/quota exhaustion.
   - API keys are read from environment variables only.
   - Uploaded audio files are written to OS-managed temp files; user-supplied
     filenames are never used in filesystem paths.
-  - Temporary files are always removed in finally blocks.
+  - Temporary files are always removed in finally blocks to prevent disk leaks.
   - Internal exception details are never exposed to clients.
-  - File size is enforced before writing to disk.
+  - File size is strictly enforced before and during file read.
   - MIME type is validated before passing to Groq.
 """
 
+import base64
+import hashlib
+import hmac
+import json
 import logging
 import os
 import sys
 import tempfile
+import time
+from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, field_validator
@@ -62,25 +70,132 @@ for _var in _REQUIRED_ENV_VARS:
 app = FastAPI(
     title="College AI Voice Service",
     description=(
-        "Voice service for the College AI Assistant. "
-        "Provides speech-to-text (Groq Whisper) and text-to-speech (Gemini TTS)."
+        "Secure voice service for the College AI Assistant. "
+        "Provides authenticated speech-to-text (Groq Whisper) and text-to-speech (Gemini TTS)."
     ),
     version="1.0.0",
 )
 
 # ---------------------------------------------------------------------------
-# CORS — allow only the configured frontend origin.
+# CORS — allow only the configured frontend origins.
 # ---------------------------------------------------------------------------
 
 _frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+_allowed_origins = list({
+    _frontend_origin,
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+})
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[_frontend_origin],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["*"],
 )
+
+# ---------------------------------------------------------------------------
+# Rate Limiting & Authentication State
+# ---------------------------------------------------------------------------
+
+_RATE_LIMIT_STORE: dict[str, list[float]] = {}
+_RATE_LIMIT_MAX = int(os.getenv("VOICE_RATE_LIMIT_MAX", "40"))
+_RATE_LIMIT_WINDOW = 60.0  # 60 seconds
+_LAST_CLEANUP = time.time()
+
+
+def _check_rate_limit(client_ip: str) -> None:
+    global _LAST_CLEANUP
+    now = time.time()
+    if now - _LAST_CLEANUP > 120.0:
+        for ip in list(_RATE_LIMIT_STORE.keys()):
+            _RATE_LIMIT_STORE[ip] = [t for t in _RATE_LIMIT_STORE[ip] if now - t < _RATE_LIMIT_WINDOW]
+            if not _RATE_LIMIT_STORE[ip]:
+                del _RATE_LIMIT_STORE[ip]
+        _LAST_CLEANUP = now
+
+    timestamps = _RATE_LIMIT_STORE.setdefault(client_ip, [])
+    valid = [t for t in timestamps if now - t < _RATE_LIMIT_WINDOW]
+    if len(valid) >= _RATE_LIMIT_MAX:
+        logger.warning("Voice rate limit exceeded for IP: %s", client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait a moment before sending more voice requests.",
+            headers={"Retry-After": "60"},
+        )
+    valid.append(now)
+    _RATE_LIMIT_STORE[client_ip] = valid
+
+
+def authenticate_voice_request(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+) -> dict:
+    """
+    Authenticates incoming voice requests using a Bearer JWT token signed with JWT_SECRET
+    or an authorized service API key. Also applies sliding-window rate limiting.
+    """
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(client_ip)
+
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication credentials required for voice services.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token is missing.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    jwt_secret = os.getenv("JWT_SECRET", "default_jwt_secret_key_minimum_32_characters_for_hmac_sha256")
+    api_key = os.getenv("VOICE_SERVICE_API_KEY")
+
+    if api_key and token == api_key:
+        return {"sub": "internal-service", "role": "USER"}
+
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            raise ValueError("Malformed JWT token structure")
+
+        header_b64, payload_b64, sig_b64 = parts
+
+        def b64url_decode(s: str) -> bytes:
+            padding = 4 - (len(s) % 4)
+            if padding != 4:
+                s += "=" * padding
+            return base64.urlsafe_b64decode(s.encode("utf-8"))
+
+        signing_input = f"{header_b64}.{payload_b64}".encode("utf-8")
+        expected_sig = hmac.new(jwt_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+        actual_sig = b64url_decode(sig_b64)
+
+        if not hmac.compare_digest(expected_sig, actual_sig):
+            raise ValueError("Signature mismatch")
+
+        payload = json.loads(b64url_decode(payload_b64).decode("utf-8"))
+        exp = payload.get("exp")
+        if exp and exp < time.time():
+            raise ValueError("Token expired")
+
+        return payload
+    except Exception as e:
+        logger.warning("Voice authentication rejected: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
 
 # ---------------------------------------------------------------------------
 # Request / response models
@@ -159,9 +274,13 @@ def health_check() -> HealthResponse:
 
 
 @app.post("/api/speech-to-text", response_model=TranscriptionResponse)
-async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
+async def speech_to_text(
+    file: UploadFile = File(...),
+    _user: dict = Depends(authenticate_voice_request),
+) -> TranscriptionResponse:
     """
     Transcribes uploaded audio to English text using Groq Whisper.
+    Requires Bearer JWT authentication.
 
     Accepts: WebM/Opus (browser MediaRecorder default), WAV, MP3, MP4, OGG, FLAC, M4A.
     Max file size: 25 MB.
@@ -171,6 +290,22 @@ async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
 
     # Normalise content_type for comparison (strip codec params for base check)
     base_mime = content_type.split(";")[0].strip()
+
+    # Fallback to extension check if generic octet-stream or missing
+    if base_mime in ("application/octet-stream", "", "binary/octet-stream"):
+        ext = os.path.splitext(file.filename or "")[1].lower()
+        ext_to_mime = {
+            ".webm": "audio/webm",
+            ".wav": "audio/wav",
+            ".mp3": "audio/mpeg",
+            ".ogg": "audio/ogg",
+            ".mp4": "audio/mp4",
+            ".m4a": "audio/m4a",
+            ".flac": "audio/flac",
+        }
+        if ext in ext_to_mime:
+            base_mime = ext_to_mime[ext]
+            content_type = base_mime
 
     if base_mime not in ALLOWED_AUDIO_MIME_TYPES and content_type not in ALLOWED_AUDIO_MIME_TYPES:
         raise HTTPException(
@@ -209,7 +344,6 @@ async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
         )
 
     # --- Write to OS-managed temp file (safe; user-supplied filename ignored) ---
-    # Use a suffix that matches the MIME type so Groq can identify the format.
     suffix = _mime_to_extension(base_mime)
     tmp_fd, tmp_path = tempfile.mkstemp(suffix=suffix, prefix="voice_stt_")
 
@@ -221,7 +355,6 @@ async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
         try:
             transcribed_text = transcribe_audio(tmp_path)
         except RuntimeError as e:
-            # Groq returned no transcription (silent/inaudible audio)
             logger.warning("Groq Whisper returned empty transcription: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -246,7 +379,7 @@ async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
         )
 
     finally:
-        # Always clean up the temp file — even if transcription raises.
+        # Always clean up the temp file to prevent memory and disk leaks
         try:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
@@ -255,9 +388,13 @@ async def speech_to_text(file: UploadFile = File(...)) -> TranscriptionResponse:
 
 
 @app.post("/api/text-to-speech")
-async def text_to_speech(request: TextToSpeechRequest) -> Response:
+async def text_to_speech(
+    request: TextToSpeechRequest,
+    _user: dict = Depends(authenticate_voice_request),
+) -> Response:
     """
     Converts text to speech using Gemini TTS.
+    Requires Bearer JWT authentication.
     Returns a valid WAV file (RIFF header + 24 kHz 16-bit mono PCM).
     """
     try:

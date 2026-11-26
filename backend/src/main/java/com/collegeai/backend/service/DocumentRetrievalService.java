@@ -31,7 +31,7 @@ public class DocumentRetrievalService {
             @Lazy VectorStore vectorStore,
             DocumentIndexVersionService documentIndexVersionService,
             @Value("${rag.retrieval.top-k:5}") int topK,
-            @Value("${rag.retrieval.similarity-threshold:0.50}")
+            @Value("${rag.retrieval.similarity-threshold:0.20}")
             double similarityThreshold
     ) {
         this.vectorStore = vectorStore;

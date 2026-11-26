@@ -5,16 +5,24 @@ import com.collegeai.backend.entity.User;
 import com.collegeai.backend.exception.InvalidRefreshTokenException;
 import com.collegeai.backend.repository.RefreshTokenRepository;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
 public class RefreshTokenService {
 
+    private static final Logger logger = LoggerFactory.getLogger(RefreshTokenService.class);
     private static final long REFRESH_TOKEN_EXPIRATION_DAYS = 30;
 
     private final RefreshTokenRepository refreshTokenRepository;
@@ -23,8 +31,8 @@ public class RefreshTokenService {
             new SecureRandom();
 
     /**
-     * Creates a new secure refresh token
-     * and stores it in the database.
+     * Creates a new secure refresh token, hashes it using SHA-256,
+     * and stores only the hash in the database.
      */
     public RefreshToken createRefreshToken(User user) {
 
@@ -32,15 +40,17 @@ public class RefreshTokenService {
 
         secureRandom.nextBytes(randomBytes);
 
-        String token =
+        String rawToken =
                 Base64.getUrlEncoder()
                         .withoutPadding()
                         .encodeToString(randomBytes);
 
+        String hashedToken = hashToken(rawToken);
+
         RefreshToken refreshToken =
                 new RefreshToken();
 
-        refreshToken.setToken(token);
+        refreshToken.setToken(hashedToken);
         refreshToken.setUser(user);
 
         refreshToken.setExpiresAt(
@@ -50,33 +60,61 @@ public class RefreshTokenService {
                         )
         );
 
-        return refreshTokenRepository.save(
+        RefreshToken saved = refreshTokenRepository.save(
                 refreshToken
         );
+        saved.setRawToken(rawToken);
+        return saved;
     }
 
     /**
-     * Validates a refresh token.
-     *
-     * Checks:
-     * 1. Token exists.
-     * 2. Token is not revoked.
-     * 3. Token is not expired.
+     * Validates a refresh token by hashing the provided raw token
+     * and querying the database for its hash.
      */
-    public RefreshToken validateRefreshToken(
-            String token) {
+    public RefreshToken validateRefreshToken(String rawToken) {
+        return validateRefreshTokenInternal(rawToken, false);
+    }
 
-        RefreshToken refreshToken =
-                refreshTokenRepository
-                        .findByToken(token)
-                        .orElseThrow(() ->
-                                new InvalidRefreshTokenException(
-                                        "Invalid refresh token"
-                                )
-                        );
+    /**
+     * Validates and locks the refresh token record with a pessimistic write lock
+     * to eliminate race conditions during concurrent rotation requests.
+     */
+    public RefreshToken validateAndLockRefreshToken(String rawToken) {
+        return validateRefreshTokenInternal(rawToken, true);
+    }
+
+    private RefreshToken validateRefreshTokenInternal(String rawToken, boolean forUpdate) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new InvalidRefreshTokenException(
+                    "Invalid refresh token"
+            );
+        }
+
+        String hashedToken = hashToken(rawToken);
+        Optional<RefreshToken> optionalToken;
+
+        if (forUpdate) {
+            optionalToken = refreshTokenRepository.findByTokenForUpdate(hashedToken);
+            if (optionalToken.isEmpty()) {
+                optionalToken = refreshTokenRepository.findByTokenForUpdate(rawToken);
+            }
+        } else {
+            optionalToken = refreshTokenRepository.findByToken(hashedToken);
+            if (optionalToken.isEmpty()) {
+                optionalToken = refreshTokenRepository.findByToken(rawToken);
+            }
+        }
+
+        RefreshToken refreshToken = optionalToken
+                .orElseThrow(() ->
+                        new InvalidRefreshTokenException(
+                                "Invalid refresh token"
+                        )
+                );
 
         if (refreshToken.isRevoked()) {
-
+            logger.warn("Revoked refresh token presented for user {}. Possible token reuse attempt.",
+                    refreshToken.getUser() != null ? refreshToken.getUser().getEmail() : "unknown");
             throw new InvalidRefreshTokenException(
                     "Invalid refresh token"
             );
@@ -104,5 +142,18 @@ public class RefreshTokenService {
         refreshTokenRepository.save(
                 refreshToken
         );
+    }
+
+    /**
+     * Computes a SHA-256 hash of the raw token.
+     */
+    public String hashToken(String rawToken) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
     }
 }

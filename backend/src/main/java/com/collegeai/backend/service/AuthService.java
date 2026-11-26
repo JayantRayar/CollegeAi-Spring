@@ -98,7 +98,7 @@ public class AuthService {
                         );
 
         // Compare entered password with the stored BCrypt hash
-        if (!passwordEncoder.matches(
+        if (user.getPassword() == null || !passwordEncoder.matches(
                 request.getPassword(),
                 user.getPassword())) {
 
@@ -125,10 +125,12 @@ public class AuthService {
                 );
 
         // Generate and store long-lived refresh token.
+        RefreshToken refreshTokenEntity =
+                refreshTokenService.createRefreshToken(user);
         String refreshToken =
-                refreshTokenService
-                        .createRefreshToken(user)
-                        .getToken();
+                refreshTokenEntity.getRawToken() != null
+                        ? refreshTokenEntity.getRawToken()
+                        : refreshTokenEntity.getToken();
 
         // Create the public API response.
         LoginResponse loginResponse =
@@ -151,9 +153,9 @@ public class AuthService {
     @Transactional
     public LoginResult refreshAccessToken(String refreshToken) {
 
-        // Validate the refresh token stored in the database
+        // Validate and lock the refresh token record to prevent rotation race conditions
         RefreshToken storedRefreshToken =
-                refreshTokenService.validateRefreshToken(
+                refreshTokenService.validateAndLockRefreshToken(
                         refreshToken
                 );
 
@@ -175,10 +177,12 @@ public class AuthService {
         );
 
         // Create a new refresh token
+        RefreshToken newRefreshTokenEntity =
+                refreshTokenService.createRefreshToken(user);
         String newRefreshToken =
-                refreshTokenService
-                        .createRefreshToken(user)
-                        .getToken();
+                newRefreshTokenEntity.getRawToken() != null
+                        ? newRefreshTokenEntity.getRawToken()
+                        : newRefreshTokenEntity.getToken();
 
         // Create new short-lived access token
         String newAccessToken =
@@ -207,11 +211,11 @@ public class AuthService {
                         .findByEmail(email)
                         .orElseThrow(() ->
                                 new InvalidCredentialsException(
-                                        "Invalid credentials"
+                                         "Invalid credentials"
                                 ));
 
         // Verify the current password.
-        if (!passwordEncoder.matches(
+        if (user.getPassword() == null || !passwordEncoder.matches(
                 request.getCurrentPassword(),
                 user.getPassword())) {
 

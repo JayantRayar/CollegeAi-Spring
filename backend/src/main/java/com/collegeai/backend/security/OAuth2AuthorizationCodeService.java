@@ -24,6 +24,7 @@ public class OAuth2AuthorizationCodeService {
      * @return temporary authorization code
      */
     public String createCode(String email) {
+        cleanupExpiredCodes();
 
         byte[] randomBytes = new byte[32];
 
@@ -53,6 +54,7 @@ public class OAuth2AuthorizationCodeService {
      * @return user email if valid, otherwise null
      */
     public String consumeCode(String code) {
+        cleanupExpiredCodes();
 
         AuthorizationCodeData data = codes.remove(code);
 
@@ -71,6 +73,14 @@ public class OAuth2AuthorizationCodeService {
         }
 
         return data.email();
+    }
+
+    /**
+     * Removes expired authorization codes to prevent memory leaks.
+     */
+    private void cleanupExpiredCodes() {
+        long now = System.currentTimeMillis();
+        codes.entrySet().removeIf(entry -> (now - entry.getValue().createdAt()) > CODE_EXPIRATION_MILLIS);
     }
 
     /**

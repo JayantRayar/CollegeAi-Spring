@@ -1,0 +1,446 @@
+import { create } from "zustand";
+import api, { VOICE_API_BASE_URL } from "../services/api";
+
+// Module-level singletons for audio and cancellation management
+let activeAudio = null;
+let activeAudioUrl = null;
+let activeAbortController = null;
+let voiceSessionSequence = 0;
+
+export const useChatStore = create((set, get) => ({
+  conversations: [],
+  currentConvId: null,
+  messages: [
+    {
+      role: "assistant",
+      content: "Hello! I am your BMS College of Engineering (BMSCE) personal AI assistant. Every query is cross-checked against official college PDFs and administration documents. If a detail is not in the documents, I provide general intelligence guidance. How can I assist you with BMSCE courses, admissions, hostel, or faculty today?",
+      time: "Just now",
+      type: "COLLEGE_KNOWLEDGE",
+      sources: []
+    }
+  ],
+  isTyping: false,
+
+  // Voice Assistant Unified Session State
+  isCallActive: false,
+  voiceState: "idle", // "idle" | "listening" | "processing" | "speaking" | "error"
+  isRecording: false,
+  isProcessingVoice: false,
+  isPlayingAudio: false,
+  voiceModalOpen: false,
+  voiceTranscript: "",
+  voiceResponse: "",
+  voiceAnswerType: "COLLEGE_KNOWLEDGE",
+  voiceAudioLevel: 0,
+  voiceError: null,
+  voiceHistory: [],
+  sidebarOpen: true,
+
+  setSidebarOpen: (open) => set({ sidebarOpen: open }),
+  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  setVoiceModalOpen: (open) => {
+    if (!open) {
+      get().endVoiceSession();
+    } else {
+      set({ voiceModalOpen: true, isCallActive: true, voiceError: null });
+    }
+  },
+  setVoiceAudioLevel: (level) => set({ voiceAudioLevel: Math.max(0, Math.min(100, level)) }),
+  setVoiceState: (state) => set({
+    voiceState: state,
+    isRecording: state === "listening",
+    isProcessingVoice: state === "processing",
+    isPlayingAudio: state === "speaking"
+  }),
+
+  loadConversations: async () => {
+    try {
+      const res = await api.get("/api/chat/conversations");
+      if (Array.isArray(res.data)) {
+        set({ conversations: res.data });
+      }
+    } catch (err) {
+      console.error("Failed to load conversations:", err);
+    }
+  },
+
+  selectConversation: async (conv) => {
+    set({ currentConvId: conv.id });
+    try {
+      const res = await api.get(`/api/chat/conversations/${conv.id}/messages`);
+      if (Array.isArray(res.data)) {
+        const mapped = res.data.map((m) => ({
+          role: m.role?.toLowerCase() === "user" ? "user" : "assistant",
+          content: m.content,
+          type: m.answerType || "COLLEGE_KNOWLEDGE",
+          time: new Date(m.createdAt || Date.now()).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit"
+          }),
+          sources: m.sources || []
+        }));
+        set({ messages: mapped });
+      }
+    } catch (err) {
+      console.error("Failed to load messages:", err);
+    }
+  },
+
+  startNewChat: (userName = "") => {
+    set({
+      currentConvId: null,
+      messages: [
+        {
+          role: "assistant",
+          content: `Hello${userName ? " " + userName.split(" ")[0] : ""}! I am your BMSCE personal AI assistant. How can I assist you with college admissions, courses, or campus information?`,
+          time: "Just now",
+          type: "COLLEGE_KNOWLEDGE",
+          sources: []
+        }
+      ]
+    });
+  },
+
+  sendMessage: async (text) => {
+    const clean = text.trim();
+    if (!clean || get().isTyping) return;
+
+    const userMsg = {
+      role: "user",
+      content: clean,
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    };
+
+    set((state) => ({
+      messages: [...state.messages, userMsg],
+      isTyping: true
+    }));
+
+    try {
+      const res = await api.post("/api/chat", {
+        query: clean,
+        conversationId: get().currentConvId
+      });
+
+      const data = res.data;
+      if (data.conversationId && !get().currentConvId) {
+        set({ currentConvId: data.conversationId });
+        get().loadConversations();
+      }
+
+      const botMsg = {
+        role: "assistant",
+        content: data.answer,
+        type: data.answerType,
+        sources: data.sources || [],
+        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      };
+
+      set((state) => ({
+        messages: [...state.messages, botMsg]
+      }));
+
+      return data;
+    } catch {
+      set((state) => ({
+        messages: [
+          ...state.messages,
+          {
+            role: "assistant",
+            content: "Sorry, I am temporarily unable to reach the BMSCE knowledge base. Please try again shortly.",
+            type: "ERROR",
+            time: "Just now"
+          }
+        ]
+      }));
+    } finally {
+      set({ isTyping: false });
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Voice Assistant Core Pipeline (Optimized Fast Single-Pass Spoken RAG)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Immediately stops any current audio playback, releases audio elements and object URLs.
+   */
+  stopVoiceAudio: () => {
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+        activeAudio.src = "";
+      } catch {
+        // Ignored
+      }
+      activeAudio = null;
+    }
+    if (activeAudioUrl) {
+      try {
+        URL.revokeObjectURL(activeAudioUrl);
+      } catch {
+        // Ignored
+      }
+      activeAudioUrl = null;
+    }
+    set((state) => ({
+      isPlayingAudio: false,
+      voiceState: state.voiceState === "speaking" ? "idle" : state.voiceState
+    }));
+  },
+
+  /**
+   * Interrupts assistant speech if playing, enabling immediate user barge-in.
+   */
+  interruptVoicePlayback: () => {
+    get().stopVoiceAudio();
+  },
+
+  /**
+   * Terminates active voice call: cancels in-flight network requests, stops playback,
+   * resets conversation state, and marks session inactive.
+   */
+  endVoiceSession: () => {
+    voiceSessionSequence++;
+    if (activeAbortController) {
+      try {
+        activeAbortController.abort();
+      } catch {
+        // Ignored
+      }
+      activeAbortController = null;
+    }
+    get().stopVoiceAudio();
+    set({
+      isCallActive: false,
+      voiceModalOpen: false,
+      voiceState: "idle",
+      isRecording: false,
+      isProcessingVoice: false,
+      isPlayingAudio: false,
+      voiceAudioLevel: 0,
+      voiceError: null
+    });
+  },
+
+  /**
+   * Processes recorded audio blob through the high-performance voice pipeline:
+   * 1. Groq Whisper STT (Fast speech-to-text)
+   * 2. Backend /api/voice/chat (Direct spoken-style RAG with PDF-first & Gemini fallback)
+   * 3. Voice service /api/text-to-speech (Gemini TTS wav synthesis)
+   * 4. Immediate spoken playback with race condition & interruption protection.
+   */
+  processVoiceAudio: async (audioBlob) => {
+    if (!audioBlob || audioBlob.size === 0) {
+      set({ voiceState: "idle", isRecording: false, isProcessingVoice: false });
+      return;
+    }
+
+    // Stop any existing audio before starting processing
+    get().stopVoiceAudio();
+
+    // Setup new cancellation controller & session token for this request sequence
+    if (activeAbortController) {
+      activeAbortController.abort();
+    }
+    activeAbortController = new AbortController();
+    const currentSignal = activeAbortController.signal;
+    const currentSessionId = ++voiceSessionSequence;
+
+    set({
+      isProcessingVoice: true,
+      voiceState: "processing",
+      voiceError: null,
+      voiceAudioLevel: 0
+    });
+
+    try {
+      // 1. Send speech audio to Groq Whisper Speech-to-Text with auth credentials
+      const token = localStorage.getItem("token");
+      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
+      const formData = new FormData();
+      formData.append("file", audioBlob, "recording.webm");
+
+      const sttRes = await fetch(`${VOICE_API_BASE_URL}/api/speech-to-text`, {
+        method: "POST",
+        headers: authHeaders,
+        body: formData,
+        signal: currentSignal
+      });
+
+      if (currentSessionId !== voiceSessionSequence || currentSignal.aborted) {
+        return; // Session aborted or superseded
+      }
+
+      if (!sttRes.ok) {
+        if (sttRes.status === 422) {
+          throw new Error("No speech detected. Please speak clearly into the microphone.");
+        }
+        throw new Error("Speech transcription failed. Please try speaking again.");
+      }
+
+      const sttData = await sttRes.json();
+      const transcribedText = (sttData.transcribedText || "").trim();
+
+      if (!transcribedText) {
+        throw new Error("No speech detected. Please speak clearly into the microphone.");
+      }
+
+      set({ voiceTranscript: transcribedText });
+
+      // 2. Query BMSCE Voice endpoint (optimized spoken answer, avoiding heavy text chat)
+      const voiceRes = await api.post(
+        "/api/voice/chat",
+        { question: transcribedText },
+        { signal: currentSignal }
+      );
+
+      if (currentSessionId !== voiceSessionSequence || currentSignal.aborted) {
+        return;
+      }
+
+      const voiceData = voiceRes.data;
+      const answerText = voiceData?.answer || "I could not find an answer to your question.";
+      const answerType = voiceData?.answerType || "COLLEGE_KNOWLEDGE";
+
+      set((state) => ({
+        voiceResponse: answerText,
+        voiceAnswerType: answerType,
+        voiceHistory: [
+          {
+            q: transcribedText,
+            a: answerText,
+            type: answerType,
+            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          },
+          ...state.voiceHistory.slice(0, 9)
+        ]
+      }));
+
+      // 3. Synthesize and play audio response via TTS
+      await get().playVoiceTTS(answerText, currentSessionId, currentSignal);
+
+    } catch (error) {
+      console.warn("Speech-to-text error:", error);
+      const errMsg = error.message || "Voice processing failed";
+      set({
+        voiceError: errMsg,
+        voiceResponse: errMsg,
+        voiceState: "error",
+        isProcessingVoice: false
+      });
+    } finally {
+      if (currentSessionId === voiceSessionSequence) {
+        set({ isProcessingVoice: false });
+        if (get().voiceState === "processing") {
+          set({ voiceState: "idle" });
+        }
+      }
+    }
+  },
+
+  /**
+   * Converts response text to speech using Gemini TTS and plays audio aloud.
+   */
+  playVoiceTTS: async (text, expectedSessionId = null, externalSignal = null) => {
+    if (!text || !text.trim()) return;
+
+    // Clean any residual markdown before requesting TTS
+    const cleanForSpeech = text
+      .replace(/[*#`_~>]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "official website")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!cleanForSpeech) return;
+
+    get().stopVoiceAudio();
+
+    const sessionId = expectedSessionId || ++voiceSessionSequence;
+    const controller = externalSignal ? null : new AbortController();
+    const signal = externalSignal || controller.signal;
+
+    try {
+      set({ isPlayingAudio: true, voiceState: "speaking" });
+
+      const token = localStorage.getItem("token");
+      const headers = {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+
+      const res = await fetch(`${VOICE_API_BASE_URL}/api/text-to-speech`, {
+        method: "POST",
+        headers: headers,
+        body: JSON.stringify({ text: cleanForSpeech }),
+        signal: signal
+      });
+
+      if (sessionId !== voiceSessionSequence || signal.aborted) {
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error("Text-to-speech synthesis failed");
+      }
+
+      const blob = await res.blob();
+      if (sessionId !== voiceSessionSequence || signal.aborted) {
+        return;
+      }
+
+      const audioUrl = URL.createObjectURL(blob);
+      activeAudioUrl = audioUrl;
+
+      const audio = new Audio(audioUrl);
+      activeAudio = audio;
+
+      audio.onended = () => {
+        if (activeAudioUrl === audioUrl) {
+          try {
+            URL.revokeObjectURL(audioUrl);
+          } catch {
+            // Ignored
+          }
+          activeAudioUrl = null;
+        }
+        if (activeAudio === audio) {
+          activeAudio = null;
+        }
+        if (sessionId === voiceSessionSequence) {
+          set({ isPlayingAudio: false, voiceState: "idle" });
+        }
+      };
+
+      audio.onerror = (audioErr) => {
+        console.error("Audio playback error event:", audioErr);
+        if (activeAudioUrl === audioUrl) {
+          try {
+            URL.revokeObjectURL(audioUrl);
+          } catch {
+            // Ignored
+          }
+          activeAudioUrl = null;
+        }
+        if (activeAudio === audio) {
+          activeAudio = null;
+        }
+        if (sessionId === voiceSessionSequence) {
+          set({ isPlayingAudio: false, voiceState: "idle" });
+        }
+      };
+
+      await audio.play();
+
+    } catch (err) {
+      if (signal.aborted || sessionId !== voiceSessionSequence) {
+        return;
+      }
+      console.error("TTS playback error:", err);
+      set({ isPlayingAudio: false, voiceState: "idle" });
+    }
+  }
+}));

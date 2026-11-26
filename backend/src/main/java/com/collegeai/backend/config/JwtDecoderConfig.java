@@ -24,6 +24,12 @@ public class JwtDecoderConfig {
     public JwtDecoder jwtDecoder(
             @Value("${jwt.secret}") String secret) {
 
+        if (secret == null || secret.trim().length() < 32) {
+            throw new IllegalArgumentException(
+                    "JWT secret must be at least 32 characters long for HmacSHA256 security."
+            );
+        }
+
         SecretKey secretKey = new SecretKeySpec(
                 secret.getBytes(StandardCharsets.UTF_8),
                 "HmacSHA256"

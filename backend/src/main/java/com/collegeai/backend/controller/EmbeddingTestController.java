@@ -1,15 +1,17 @@
 package com.collegeai.backend.controller;
 
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Arrays;
 
 /**
- * Temporary controller used to verify that
- * Spring AI can generate embeddings using Ollama.
+ * Test controller used to verify that
+ * Spring AI can generate embeddings using Ollama in test environments.
  */
+@Profile("test")
 @RestController
 public class EmbeddingTestController {
 

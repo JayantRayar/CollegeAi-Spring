@@ -42,7 +42,6 @@ public class SecurityConfig {
                                 "/api/auth/oauth/exchange",
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
-                                "/api/test/embedding",
                                 "/error"
                         ).permitAll()
 

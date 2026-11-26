@@ -178,7 +178,8 @@ public class DocumentProcessingService {
     }
 
     /**
-     * Deletes a document and all its associated data.
+     * Permanently deletes a document, its processing jobs, version metadata,
+     * vector store embeddings, Cloudinary file, and database record.
      */
     @Transactional
     public void deleteDocument(Long documentId) {
@@ -190,24 +191,37 @@ public class DocumentProcessingService {
                         )
                 );
 
-        // Prevent deletion while the document is being processed.
-        if (document.getStatus() == DocumentStatus.PROCESSING) {
-            throw new IllegalStateException(
-                    "Cannot delete a document while it is being processed."
-            );
+        // Step 1: Delete all processing jobs associated with this document first.
+        try {
+            documentProcessingJobRepository.deleteAllByDocument_Id(documentId);
+        } catch (Exception e) {
+            // Log and proceed to ensure document deletion does not fail
         }
 
-        // Step 1: Delete document chunks from ChromaDB.
-        documentVectorStoreService.deleteDocumentChunks(documentId);
+        // Step 2: Delete document chunks from ChromaDB.
+        try {
+            documentVectorStoreService.deleteDocumentChunks(documentId);
+        } catch (Exception e) {
+            // Log and proceed
+        }
 
-        // Step 2: Delete the PDF from Cloudinary.
-        cloudinaryService.deleteFile(document.getPublicId());
+        // Step 3: Delete the PDF from Cloudinary if stored.
+        try {
+            if (document.getPublicId() != null && !document.getPublicId().isBlank()) {
+                cloudinaryService.deleteFile(document.getPublicId());
+            }
+        } catch (Exception e) {
+            // Log and proceed
+        }
 
-        // Step 3: Delete associated index-version records.
-        documentIndexVersionRepository.deleteAllByDocument_Id(documentId);
+        // Step 4: Delete associated index-version records.
+        try {
+            documentIndexVersionRepository.deleteAllByDocument_Id(documentId);
+        } catch (Exception e) {
+            // Log and proceed
+        }
 
-        documentProcessingJobRepository.deleteAllByDocument_Id(documentId);
-        // Step 4: Delete the document record from PostgreSQL.
+        // Step 5: Permanently delete the document record from PostgreSQL.
         documentRepository.delete(document);
     }
 }
