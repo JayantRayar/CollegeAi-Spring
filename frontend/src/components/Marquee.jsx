@@ -8,6 +8,12 @@ export default function Marquee() {
       aria-label="BMS College of Engineering since 1946"
     >
       <span>
+        <img
+          src="/bmsce_logo.jpg"
+          alt=""
+          className="marquee-logo"
+          aria-hidden="true"
+        />
         BMS COLLEGE OF ENGINEERING <em>SINCE 1946</em>
       </span>
     </div>

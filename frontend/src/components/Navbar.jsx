@@ -19,9 +19,11 @@ export default function Navbar() {
     <header className="site-header">
       <div className="nav-shell">
         <Link to="/" className="brand" aria-label="CollegeAI home">
-          <span className="brand-mark">
-            <GraduationCap size={21} strokeWidth={2.2} />
-          </span>
+          <img
+            src="/bmsce_logo.jpg"
+            alt="BMSCE Logo"
+            className="brand-logo"
+          />
           <span>BMSCE <span className="brand-ai">CollegeAI</span></span>
         </Link>
 

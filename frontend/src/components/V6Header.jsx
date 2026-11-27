@@ -14,8 +14,12 @@ export default function V6Header({ isLanding = false }) {
 
   return (
     <header className="v6-header">
-      <Link to="/" className="brand">
-        <span className="crest" aria-hidden="true">B</span>
+      <Link to="/" className="brand" aria-label="BMSCE Home">
+        <img
+          src="/bmsce_logo.jpg"
+          alt="BMSCE Logo"
+          className="brand-logo"
+        />
         <span>
           BMSCE AI<br />
           <small className="muted">Campus companion</small>

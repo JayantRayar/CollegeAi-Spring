@@ -60,7 +60,7 @@ export default function LandingPage() {
           </p>
         </div>
 
-        <CampusShowcase />
+        <CampusShowcase className="landing-scene" />
       </section>
 
       {/* 3-Point Value Strip */}
