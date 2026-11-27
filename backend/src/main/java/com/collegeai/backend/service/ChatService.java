@@ -103,6 +103,9 @@ public class ChatService {
         String retrievalQuery = buildRetrievalQuery(query, recentHistory);
 
         List<RetrievedChunk> retrievedChunks = List.of();
+        boolean retrievalFailed = false;
+        String retrievalFailureReason = null;
+        long retrievalStart = System.currentTimeMillis();
 
         // 1. Vector Retrieval from ChromaDB
         try {
@@ -111,15 +114,24 @@ public class ChatService {
                 retrievedChunks = chunks;
             }
         } catch (Exception e) {
-            logger.warn("PDF retrieval failed or vector store empty. Proceeding with LLM intelligence.", e);
+            retrievalFailed = true;
+            retrievalFailureReason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            logger.warn("Stage 1 [Document Retrieval FAILED] in {} ms: {}. Falling back to safe LLM intelligence.",
+                    System.currentTimeMillis() - retrievalStart, retrievalFailureReason);
+        }
+
+        long retrievalDuration = System.currentTimeMillis() - retrievalStart;
+        if (!retrievalFailed) {
+            logger.info("Stage 1 [Document Retrieval SUCCESS]: {} ms (chunks={})",
+                    retrievalDuration, retrievedChunks.size());
         }
 
         // 2. Route based on retrieval result
         if (retrievedChunks.isEmpty()) {
-            return answerWithLlmIntelligence(conversationId, query, recentHistory, startTime);
+            return answerWithLlmIntelligence(conversationId, query, recentHistory, startTime, retrievalDuration, retrievalFailed);
         }
 
-        return answerWithCandidateContext(conversationId, query, retrievedChunks, recentHistory, startTime);
+        return answerWithCandidateContext(conversationId, query, retrievedChunks, recentHistory, startTime, retrievalDuration);
     }
 
     /**
@@ -248,8 +260,10 @@ public class ChatService {
             String query,
             List<RetrievedChunk> chunks,
             List<ChatMessageResponse> recentHistory,
-            long startTime) {
+            long startTime,
+            long retrievalDuration) {
 
+        long llmStart = System.currentTimeMillis();
         String context = buildContext(chunks);
         List<ChatSource> sources = chunks.stream()
                 .map(ChatSource::from)
@@ -304,8 +318,8 @@ public class ChatService {
                 throw new IllegalStateException("Empty answer received from LLM.");
             }
 
-            long elapsed = System.currentTimeMillis() - startTime;
-            logger.info("Single-pass RAG completed in {} ms", elapsed);
+            long llmDuration = System.currentTimeMillis() - llmStart;
+            long totalDuration = System.currentTimeMillis() - startTime;
 
             boolean fromPdf = false;
             String cleanAnswer = rawAnswer.trim();
@@ -313,14 +327,14 @@ public class ChatService {
             if (cleanAnswer.contains(TAG_SOURCE_PDF) || cleanAnswer.contains(LEGACY_TAG_FOUND)) {
                 fromPdf = true;
                 cleanAnswer = cleanAnswer
-                        .replace(TAG_SOURCE_PDF, "")
-                        .replace(LEGACY_TAG_FOUND, "")
-                        .trim();
+                    .replace(TAG_SOURCE_PDF, "")
+                    .replace(LEGACY_TAG_FOUND, "")
+                    .trim();
             } else if (cleanAnswer.contains(TAG_SOURCE_GENERAL) || cleanAnswer.contains(LEGACY_TAG_NOT_FOUND)) {
                 cleanAnswer = cleanAnswer
-                        .replace(TAG_SOURCE_GENERAL, "")
-                        .replace(LEGACY_TAG_NOT_FOUND, "")
-                        .trim();
+                    .replace(TAG_SOURCE_GENERAL, "")
+                    .replace(LEGACY_TAG_NOT_FOUND, "")
+                    .trim();
                 // Secondary check: if the answer actually matches facts/digits in the context, treat as PDF
                 if (isAnswerSupportedByContext(cleanAnswer, context)) {
                     fromPdf = true;
@@ -329,6 +343,9 @@ public class ChatService {
                 // No tag emitted: check if answer is supported by context
                 fromPdf = isAnswerSupportedByContext(cleanAnswer, context);
             }
+
+            logger.info("Stage 1 [Retrieval]: {} ms | Stage 2 [LLM Context Evaluation]: {} ms (source={}) | Total Pipeline: {} ms",
+                    retrievalDuration, llmDuration, fromPdf ? "COLLEGE_KNOWLEDGE" : "GENERAL_AI", totalDuration);
 
             if (fromPdf) {
                 List<ChatSource> relevantSources = filterRelevantSources(cleanAnswer, chunks);
@@ -352,23 +369,31 @@ public class ChatService {
 
         } catch (Exception e) {
             logger.error("Context-aware RAG generation failed. Falling back to direct LLM intelligence.", e);
-            return answerWithLlmIntelligence(conversationId, query, recentHistory, startTime);
+            return answerWithLlmIntelligence(conversationId, query, recentHistory, startTime, retrievalDuration, false);
         }
     }
 
     /**
-     * Direct LLM Intelligence answer (used when no PDF chunks match or retrieval is empty).
+     * Direct LLM Intelligence answer (used when no PDF chunks match, missing knowledge, or retrieval failed).
      */
     private ChatResponse answerWithLlmIntelligence(
             Long conversationId,
             String query,
             List<ChatMessageResponse> recentHistory,
-            long startTime) {
+            long startTime,
+            long retrievalDuration,
+            boolean retrievalFailed) {
 
+        long llmStart = System.currentTimeMillis();
         try {
+            String knowledgeBaseNotice = retrievalFailed
+                    ? "\n[SYSTEM NOTICE: Official college document retrieval service is temporarily unreachable. Answer strictly using established general BMSCE information. Never invent college dates, numbers, or facts; advise the student to check official bmsce.in channels.]\n"
+                    : "\n[SYSTEM NOTICE: Knowledge base checked; no matching specific document passages were found for this query. Provide authoritative general guidance without inventing unverified facts.]\n";
+
             String systemPromptTemplate = """
                     You are the official AI Personal Assistant of BMS College of Engineering (BMSCE), Bengaluru.
                     Provide a precise, appropriate, and polished response like top-tier enterprise AI assistants.
+                    {knowledge_base_notice}
 
                     Guidelines:
                     1. Answer directly and concisely with clear, accurate information.
@@ -384,6 +409,7 @@ public class ChatService {
                     """;
 
             String systemPrompt = systemPromptTemplate
+                    .replace("{knowledge_base_notice}", knowledgeBaseNotice)
                     .replace("{conversation_history}", formatConversationHistory(recentHistory));
 
             String answer = chatClient.prompt()
@@ -396,8 +422,10 @@ public class ChatService {
                 throw new IllegalStateException("Gemini returned an empty answer.");
             }
 
-            long elapsed = System.currentTimeMillis() - startTime;
-            logger.info("Direct LLM intelligence response completed in {} ms", elapsed);
+            long llmDuration = System.currentTimeMillis() - llmStart;
+            long totalDuration = System.currentTimeMillis() - startTime;
+            logger.info("Stage 1 [Retrieval]: {} ms | Stage 2 [Direct LLM Generation]: {} ms (retrievalFailed={}) | Total Pipeline: {} ms",
+                    retrievalDuration, llmDuration, retrievalFailed, totalDuration);
 
             return saveAndReturnResponse(
                     conversationId,
@@ -472,6 +500,7 @@ public class ChatService {
      */
     public VoiceChatResponse answerForVoice(String query) {
         long startTime = System.currentTimeMillis();
+        long retrievalStart = System.currentTimeMillis();
 
         if (query == null || query.isBlank()) {
             return new VoiceChatResponse(
@@ -484,22 +513,26 @@ public class ChatService {
         String retrievalQuery = normalizeVoiceQuery(query);
 
         List<RetrievedChunk> retrievedChunks = List.of();
+        boolean retrievalFailed = false;
         try {
             List<RetrievedChunk> chunks = documentRetrievalService.search(retrievalQuery);
-            if ((chunks == null || chunks.isEmpty()) && !retrievalQuery.equalsIgnoreCase(query)) {
-                chunks = documentRetrievalService.search(query);
-            }
             if (chunks != null && !chunks.isEmpty()) {
                 retrievedChunks = chunks;
             }
         } catch (Exception e) {
-            logger.warn("Voice: Document retrieval failed or vector store empty. Proceeding with LLM fallback.", e);
+            retrievalFailed = true;
+            logger.warn("Voice: Document retrieval failed. Proceeding with LLM fallback.", e);
         }
+
+        long retrievalDuration = System.currentTimeMillis() - retrievalStart;
+        logger.info("Voice Stage 1 [Retrieval]: {} ms (success={}, chunks={})",
+                retrievalDuration, !retrievalFailed, retrievedChunks.size());
 
         if (retrievedChunks.isEmpty()) {
-            return answerVoiceWithLlm(query, startTime);
+            return answerVoiceWithLlm(query, startTime, retrievalDuration, retrievalFailed);
         }
 
+        long llmStart = System.currentTimeMillis();
         String context = buildContext(retrievedChunks);
 
         try {
@@ -549,8 +582,10 @@ public class ChatService {
 
                 clean = stripMarkdownForSpeech(clean);
 
-                long elapsed = System.currentTimeMillis() - startTime;
-                logger.info("Voice RAG completed in {} ms (source={})", elapsed, fromPdf ? "PDF" : "GENERAL");
+                long llmDuration = System.currentTimeMillis() - llmStart;
+                long totalElapsed = System.currentTimeMillis() - startTime;
+                logger.info("Voice Stage 1 [Retrieval]: {} ms | Stage 2 [Voice LLM Context]: {} ms (source={}) | Total Pipeline: {} ms",
+                        retrievalDuration, llmDuration, fromPdf ? "PDF" : "GENERAL", totalElapsed);
 
                 return new VoiceChatResponse(clean, fromPdf ? "COLLEGE_KNOWLEDGE" : "GENERAL_AI");
             }
@@ -559,21 +594,31 @@ public class ChatService {
             logger.warn("Voice context generation failed. Falling back to direct LLM.", e);
         }
 
-        return answerVoiceWithLlm(query, startTime);
+        return answerVoiceWithLlm(query, startTime, retrievalDuration, false);
     }
 
     private VoiceChatResponse answerVoiceWithLlm(String query, long startTime) {
+        return answerVoiceWithLlm(query, startTime, 0L, false);
+    }
+
+    private VoiceChatResponse answerVoiceWithLlm(String query, long startTime, long retrievalDuration, boolean retrievalFailed) {
+        long llmStart = System.currentTimeMillis();
         try {
+            String notice = retrievalFailed
+                    ? "\nNotice: College records database is temporarily unreachable. State realistic established guidance without claiming verified documents were checked.\n"
+                    : "";
+
             String systemPrompt = """
                     You are the official voice assistant of BMS College of Engineering (BMSCE), Bengaluru.
                     This answer will be spoken aloud to the student, so make it natural, punchy, concise, and conversational.
-
+                    {notice}
                     Guidelines:
                     1. For BMSCE fee or admission queries: State the realistic established figures directly (e.g. for MBA management quota: typically 3.5 to 4.5 lakh rupees per year, with admissions administered by the BMS Educational Trust).
                     2. For general BMSCE facts or academic queries, answer accurately, clearly, and concisely.
                     3. Do not use markdown formatting (no asterisks, no bullet lists, no URLs) since it is spoken aloud.
                     4. Answer directly in 1 to 2 spoken sentences (under 35 words).
-                    """;
+                    """
+                    .replace("{notice}", notice);
 
             String answer = chatClient.prompt()
                     .system(systemPrompt)
@@ -586,8 +631,10 @@ public class ChatService {
             }
 
             String clean = stripMarkdownForSpeech(answer.trim());
-            long elapsed = System.currentTimeMillis() - startTime;
-            logger.info("Voice LLM fallback completed in {} ms", elapsed);
+            long llmDuration = System.currentTimeMillis() - llmStart;
+            long totalElapsed = System.currentTimeMillis() - startTime;
+            logger.info("Voice Stage 1 [Retrieval]: {} ms | Stage 2 [Voice Direct LLM]: {} ms (retrievalFailed={}) | Total Pipeline: {} ms",
+                    retrievalDuration, llmDuration, retrievalFailed, totalElapsed);
 
             return new VoiceChatResponse(clean, "GENERAL_AI");
 

@@ -6,6 +6,7 @@ let activeAudio = null;
 let activeAudioUrl = null;
 let activeAbortController = null;
 let voiceSessionSequence = 0;
+let activePlaybackToken = 0;
 
 export const useChatStore = create((set, get) => ({
   conversations: [],
@@ -166,6 +167,7 @@ export const useChatStore = create((set, get) => ({
    * Immediately stops any current audio playback, releases audio elements and object URLs.
    */
   stopVoiceAudio: () => {
+    activePlaybackToken++;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -241,7 +243,8 @@ export const useChatStore = create((set, get) => ({
    * 4. Immediate spoken playback with race condition & interruption protection.
    */
   processVoiceAudio: async (audioBlob) => {
-    if (!audioBlob || audioBlob.size === 0 || get().isProcessingVoice) {
+    // Discard empty, micro-burst noise (<1000 bytes ~ <400ms), or inactive session calls
+    if (!audioBlob || audioBlob.size < 1000 || get().isProcessingVoice || !get().isCallActive) {
       if (!get().isProcessingVoice) {
         set({ voiceState: "idle", isRecording: false });
       }
@@ -401,6 +404,7 @@ export const useChatStore = create((set, get) => ({
 
     get().stopVoiceAudio();
 
+    const playbackToken = ++activePlaybackToken;
     const sessionId = expectedSessionId || ++voiceSessionSequence;
     const controller = externalSignal ? null : new AbortController();
     const signal = externalSignal || controller.signal;
@@ -431,20 +435,24 @@ export const useChatStore = create((set, get) => ({
         }
 
         utterance.onstart = () => {
-          if (sessionId === voiceSessionSequence) {
+          if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
             set({ isPlayingAudio: true, voiceState: "speaking" });
+          } else {
+            try { window.speechSynthesis.cancel(); } catch {}
           }
         };
 
         utterance.onend = () => {
-          if (sessionId === voiceSessionSequence) {
+          if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
             set({ isPlayingAudio: false, voiceState: "idle" });
           }
         };
 
         utterance.onerror = (e) => {
-          if (e.error === "canceled" || e.error === "interrupted") {
-            set({ isPlayingAudio: false, voiceState: "idle" });
+          if (sessionId !== voiceSessionSequence || playbackToken !== activePlaybackToken || signal?.aborted || e.error === "canceled" || e.error === "interrupted") {
+            if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
+              set({ isPlayingAudio: false, voiceState: "idle" });
+            }
             return;
           }
           console.warn("SpeechSynthesis error, falling back to server TTS:", e);
@@ -460,6 +468,10 @@ export const useChatStore = create((set, get) => ({
 
     // 2. High-Fidelity Server Fallback Path (Gemini TTS)
     async function fallbackServerTTS() {
+      if (sessionId !== voiceSessionSequence || playbackToken !== activePlaybackToken || signal?.aborted) {
+        return;
+      }
+
       try {
         set({ isPlayingAudio: true, voiceState: "speaking" });
 
@@ -489,7 +501,7 @@ export const useChatStore = create((set, get) => ({
           }
         }
 
-        if (sessionId !== voiceSessionSequence || signal.aborted) {
+        if (sessionId !== voiceSessionSequence || playbackToken !== activePlaybackToken || signal?.aborted) {
           return;
         }
 
@@ -498,7 +510,7 @@ export const useChatStore = create((set, get) => ({
         }
 
         const blob = await res.blob();
-        if (sessionId !== voiceSessionSequence || signal.aborted) {
+        if (sessionId !== voiceSessionSequence || playbackToken !== activePlaybackToken || signal?.aborted) {
           return;
         }
 
@@ -520,7 +532,7 @@ export const useChatStore = create((set, get) => ({
           if (activeAudio === audio) {
             activeAudio = null;
           }
-          if (sessionId === voiceSessionSequence) {
+          if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
             set({ isPlayingAudio: false, voiceState: "idle" });
           }
         };
@@ -538,18 +550,19 @@ export const useChatStore = create((set, get) => ({
           if (activeAudio === audio) {
             activeAudio = null;
           }
-          if (sessionId === voiceSessionSequence) {
+          if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
             set({ isPlayingAudio: false, voiceState: "idle" });
           }
         };
 
-        await audio.play();
-      } catch (err) {
-        if (signal.aborted || sessionId !== voiceSessionSequence) {
-          return;
+        if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken && !signal?.aborted) {
+          await audio.play();
         }
-        console.error("TTS playback error:", err);
-        set({ isPlayingAudio: false, voiceState: "idle" });
+      } catch (e) {
+        if (sessionId === voiceSessionSequence && playbackToken === activePlaybackToken) {
+          set({ isPlayingAudio: false, voiceState: "idle" });
+        }
+        console.warn("Server TTS playback aborted or failed:", e);
       }
     }
 

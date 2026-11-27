@@ -146,13 +146,17 @@ public class DocumentRetrievalService {
                 documents = future.get(RETRIEVAL_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } catch (TimeoutException te) {
                 future.cancel(true);
-                logger.warn("Vector similarity search timed out ({} ms) for query: '{}'. Gracefully continuing with AI intelligence.",
+                logger.warn("Vector similarity search timed out ({} ms) for query: '{}'.",
                         RETRIEVAL_TIMEOUT_MS, query);
-                return List.of();
+                throw new VectorStoreException("Vector similarity search timed out after " + RETRIEVAL_TIMEOUT_MS + " ms", te);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 future.cancel(true);
-                return List.of();
+                throw new VectorStoreException("Vector similarity search was interrupted", ie);
+            } catch (ExecutionException ee) {
+                Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+                logger.warn("Vector store execution failed for query: '{}': {}", query, cause.getMessage());
+                throw new VectorStoreException("Vector similarity search execution failed: " + cause.getMessage(), cause);
             }
 
             if (documents == null) {
@@ -171,9 +175,11 @@ public class DocumentRetrievalService {
 
             return chunks;
 
+        } catch (VectorStoreException vse) {
+            throw vse;
         } catch (Exception e) {
-            logger.warn("Document retrieval encountered an error for query: '{}'. Proceeding gracefully.", query, e);
-            return List.of();
+            logger.warn("Document retrieval encountered an error for query: '{}': {}", query, e.getMessage());
+            throw new VectorStoreException("Document retrieval failed: " + e.getMessage(), e);
         }
     }
 

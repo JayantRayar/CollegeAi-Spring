@@ -32,10 +32,12 @@ export function useVoiceAssistant() {
   const silenceTimerRef = useRef(null);
   const shouldProcessRef = useRef(false);
   const hasSpokenRef = useRef(false);
+  const speechFramesCountRef = useRef(0);
   const speechStartTimeRef = useRef(0);
   const ambientFloorRef = useRef(8);
   const noiseFloorSumRef = useRef(0);
   const calibrationFramesRef = useRef(0);
+  const currentTurnIdRef = useRef(0);
 
   // Helper to release hardware stream and audio context
   const releaseMedia = useCallback(() => {
@@ -77,7 +79,7 @@ export function useVoiceAssistant() {
     }
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      shouldProcessRef.current = true;
+      shouldProcessRef.current = hasSpokenRef.current && (Date.now() - speechStartTimeRef.current >= 500);
       try {
         mediaRecorderRef.current.stop();
       } catch (e) {
@@ -90,14 +92,21 @@ export function useVoiceAssistant() {
 
   // Starts microphone capture with noise suppression, echo cancellation and VAD
   const startRecording = useCallback(async () => {
+    const store = useChatStore.getState();
+    if (store.isProcessingVoice) {
+      return;
+    }
+
     // 1. If currently speaking or audio playing, interrupt immediately
     stopVoiceAudio();
 
     // 2. Clean up any existing media resources
     releaseMedia();
+    const turnId = ++currentTurnIdRef.current;
     audioChunksRef.current = [];
     shouldProcessRef.current = false;
     hasSpokenRef.current = false;
+    speechFramesCountRef.current = 0;
     speechStartTimeRef.current = 0;
     calibrationFramesRef.current = 0;
     noiseFloorSumRef.current = 0;
@@ -153,13 +162,14 @@ export function useVoiceAssistant() {
         setVoiceAudioLevel(normalized);
 
         // Feedback prevention: if assistant is speaking or processing, mute VAD
-        const store = useChatStore.getState();
-        if (store.isPlayingAudio || store.isProcessingVoice) {
+        const currentStore = useChatStore.getState();
+        if (currentStore.isPlayingAudio || currentStore.isProcessingVoice) {
           if (silenceTimerRef.current) {
             clearTimeout(silenceTimerRef.current);
             silenceTimerRef.current = null;
           }
           hasSpokenRef.current = false;
+          speechFramesCountRef.current = 0;
           animFrameRef.current = requestAnimationFrame(updateLevel);
           return;
         }
@@ -174,28 +184,32 @@ export function useVoiceAssistant() {
         const speechThreshold = Math.max(16, ambientFloorRef.current + 8);
         const silenceThreshold = Math.max(10, ambientFloorRef.current + 3);
 
-        // Speech Activity Detection
+        // Speech Activity Detection (requires consecutive frames to filter out transient pops/clicks)
         if (normalized >= speechThreshold) {
-          if (!hasSpokenRef.current) {
-            speechStartTimeRef.current = Date.now();
-            hasSpokenRef.current = true;
-          }
-          if (silenceTimerRef.current) {
-            clearTimeout(silenceTimerRef.current);
-            silenceTimerRef.current = null;
+          speechFramesCountRef.current++;
+          if (speechFramesCountRef.current >= 3) {
+            if (!hasSpokenRef.current) {
+              speechStartTimeRef.current = Date.now();
+              hasSpokenRef.current = true;
+            }
+            if (silenceTimerRef.current) {
+              clearTimeout(silenceTimerRef.current);
+              silenceTimerRef.current = null;
+            }
           }
         } else if (hasSpokenRef.current && normalized <= silenceThreshold) {
+          speechFramesCountRef.current = 0;
           if (!silenceTimerRef.current) {
             silenceTimerRef.current = setTimeout(() => {
               const duration = Date.now() - speechStartTimeRef.current;
-              // Require at least 350ms of speech to prevent mic clicks/coughs from triggering
-              if (duration >= 350) {
+              // Require at least 500ms of sustained speech to avoid background noise/cough cutoffs
+              if (duration >= 500) {
                 stopRecording();
               } else {
                 hasSpokenRef.current = false;
                 silenceTimerRef.current = null;
               }
-            }, 650);
+            }, 1100); // 1.1s natural pause, eliminates premature cutoff
           }
         }
 
@@ -226,6 +240,11 @@ export function useVoiceAssistant() {
 
       recorder.onstop = async () => {
         releaseMedia();
+        if (turnId !== currentTurnIdRef.current || !useChatStore.getState().isCallActive) {
+          audioChunksRef.current = [];
+          return;
+        }
+
         const shouldProcess = shouldProcessRef.current;
         const chunks = audioChunksRef.current;
         audioChunksRef.current = [];
@@ -262,10 +281,12 @@ export function useVoiceAssistant() {
 
   // Complete End Call termination: shuts down hardware, cancels fetches, resets session
   const endCall = useCallback(() => {
-    // 1. Invalidate recording processing so onstop does not trigger AI request
+    currentTurnIdRef.current++;
     shouldProcessRef.current = false;
+    hasSpokenRef.current = false;
+    speechFramesCountRef.current = 0;
 
-    // 2. Stop recorder if active
+    // 1. Stop recorder if active
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try {
         mediaRecorderRef.current.stop();
@@ -274,10 +295,10 @@ export function useVoiceAssistant() {
       }
     }
 
-    // 3. Stop tracks and audio context
+    // 2. Stop tracks and audio context
     releaseMedia();
 
-    // 4. End session in global store (aborts fetch requests, stops TTS audio, resets states)
+    // 3. End session in global store (aborts fetch requests, stops TTS audio, resets states)
     endVoiceSession();
   }, [endVoiceSession, releaseMedia]);
 

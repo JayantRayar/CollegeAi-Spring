@@ -52,16 +52,26 @@ logger = logging.getLogger(__name__)
 # Startup validation — fail fast if required environment variables are missing.
 # ---------------------------------------------------------------------------
 
-_REQUIRED_ENV_VARS = ["GROQ_API_KEY", "GEMINI_API_KEY"]
+_REQUIRED_ENV_VARS = ["GROQ_API_KEY", "GEMINI_API_KEY", "JWT_SECRET"]
+_INSECURE_DEFAULT_JWT = "default_jwt_secret_key_minimum_32_characters_for_hmac_sha256"
+_is_production = os.getenv("ENVIRONMENT", "").strip().lower() in ("prod", "production")
 
 for _var in _REQUIRED_ENV_VARS:
-    if not os.getenv(_var):
-        logger.critical(
-            "Required environment variable '%s' is not set. "
-            "The voice service cannot start without it.",
-            _var,
-        )
-        sys.exit(1)
+    val = os.getenv(_var)
+    if not val or not val.strip():
+        if _var == "JWT_SECRET" and not _is_production:
+            logger.warning("[SECURITY NOTICE] 'JWT_SECRET' not set in environment. Running with development default.")
+        else:
+            logger.critical(
+                "Required environment variable '%s' is not set. "
+                "The voice service cannot start without it.",
+                _var,
+            )
+            sys.exit(1)
+
+if _is_production and os.getenv("JWT_SECRET") == _INSECURE_DEFAULT_JWT:
+    logger.critical("FATAL: Insecure default JWT_SECRET cannot be used in production environment!")
+    sys.exit(1)
 
 # ---------------------------------------------------------------------------
 # FastAPI application
@@ -80,14 +90,20 @@ app = FastAPI(
 # CORS — allow only the configured frontend origins.
 # ---------------------------------------------------------------------------
 
-_frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
-_allowed_origins = list({
-    _frontend_origin,
+_frontend_origin_raw = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+_allowed_origins_set = set()
+for origin in _frontend_origin_raw.split(","):
+    origin_clean = origin.strip()
+    if origin_clean:
+        _allowed_origins_set.add(origin_clean)
+
+_allowed_origins_set.update([
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-})
+])
+_allowed_origins = list(_allowed_origins_set)
 
 app.add_middleware(
     CORSMiddleware,
@@ -286,6 +302,7 @@ async def speech_to_text(
     Accepts: WebM/Opus (browser MediaRecorder default), WAV, MP3, MP4, OGG, FLAC, M4A.
     Max file size: 25 MB.
     """
+    stt_start = time.time()
     # --- Validate MIME type ---
     content_type = (file.content_type or "").strip().lower()
 
@@ -353,6 +370,7 @@ async def speech_to_text(
             tmp_file.write(audio_bytes)
 
         # --- Transcribe ---
+        stt_infer_start = time.time()
         try:
             transcribed_text = transcribe_audio(tmp_path, content_type=base_mime)
         except RuntimeError as e:
@@ -373,6 +391,13 @@ async def speech_to_text(
                     "Please try again shortly."
                 ),
             )
+
+        infer_ms = int((time.time() - stt_infer_start) * 1000)
+        total_ms = int((time.time() - stt_start) * 1000)
+        logger.info(
+            "Stage 1 [Audio Ingestion]: %d ms, Stage 2 [Whisper STT]: %d ms, Total: %d ms (bytes=%d, text='%s')",
+            total_ms - infer_ms, infer_ms, total_ms, len(audio_bytes), transcribed_text[:40]
+        )
 
         return TranscriptionResponse(
             success=True,
@@ -398,8 +423,12 @@ async def text_to_speech(
     Requires Bearer JWT authentication.
     Returns a valid WAV file (RIFF header + 24 kHz 16-bit mono PCM).
     """
+    tts_start = time.time()
     try:
         wav_bytes = generate_speech(request.text)
+        elapsed_ms = int((time.time() - tts_start) * 1000)
+        logger.info("Stage 1 [Gemini TTS Synthesis]: %d ms (text_len=%d, audio_bytes=%d)",
+                    elapsed_ms, len(request.text), len(wav_bytes))
     except RuntimeError as e:
         logger.warning("Gemini TTS returned no audio: %s", e)
         raise HTTPException(
