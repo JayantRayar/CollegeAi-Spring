@@ -171,7 +171,10 @@ public class AuthService {
                         user.getRole()
                 );
 
-        // Revoke the old refresh token
+        // Revoke the old refresh token and record in rotation grace window
+        refreshTokenService.recordRotationGrace(
+                storedRefreshToken
+        );
         refreshTokenService.revokeRefreshToken(
                 storedRefreshToken
         );

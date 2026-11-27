@@ -24,8 +24,10 @@ public class RefreshTokenService {
 
     private static final Logger logger = LoggerFactory.getLogger(RefreshTokenService.class);
     private static final long REFRESH_TOKEN_EXPIRATION_DAYS = 30;
+    private static final long ROTATION_GRACE_PERIOD_MILLIS = 30_000L; // 30 second grace window for concurrent requests
 
     private final RefreshTokenRepository refreshTokenRepository;
+    private final java.util.Map<String, Long> rotationGraceCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private final SecureRandom secureRandom =
             new SecureRandom();
@@ -113,6 +115,17 @@ public class RefreshTokenService {
                 );
 
         if (refreshToken.isRevoked()) {
+            Long rotatedAt = rotationGraceCache.get(hashedToken);
+            if (rotatedAt == null) {
+                rotatedAt = rotationGraceCache.get(rawToken);
+            }
+            if (rotatedAt != null && (System.currentTimeMillis() - rotatedAt) < ROTATION_GRACE_PERIOD_MILLIS) {
+                logger.info("Refresh token presented within rotation grace window ({} ms ago) for user {}. Allowing concurrent rotation request.",
+                        System.currentTimeMillis() - rotatedAt,
+                        refreshToken.getUser() != null ? refreshToken.getUser().getEmail() : "unknown");
+                return refreshToken;
+            }
+
             logger.warn("Revoked refresh token presented for user {}. Possible token reuse attempt.",
                     refreshToken.getUser() != null ? refreshToken.getUser().getEmail() : "unknown");
             throw new InvalidRefreshTokenException(
@@ -129,6 +142,25 @@ public class RefreshTokenService {
         }
 
         return refreshToken;
+    }
+
+    /**
+     * Records a token in the rotation grace cache so that concurrent requests
+     * from the same client session arriving within ROTATION_GRACE_PERIOD_MILLIS
+     * do not trigger false-positive token reuse exceptions.
+     */
+    public void recordRotationGrace(RefreshToken refreshToken) {
+        if (refreshToken != null && refreshToken.getToken() != null) {
+            rotationGraceCache.put(refreshToken.getToken(), System.currentTimeMillis());
+            cleanupExpiredGraceEntries();
+        }
+    }
+
+    private void cleanupExpiredGraceEntries() {
+        if (rotationGraceCache.size() > 500) {
+            long now = System.currentTimeMillis();
+            rotationGraceCache.entrySet().removeIf(entry -> now - entry.getValue() > 120_000L);
+        }
     }
 
     /**

@@ -9,17 +9,37 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.*;
 
 @Service
 public class DocumentRetrievalService {
 
     private static final Logger logger =
             LoggerFactory.getLogger(DocumentRetrievalService.class);
+
+    private static final long RETRIEVAL_TIMEOUT_MS = 4500L;
+    private static final long CACHE_TTL_MS = 600_000L; // 10 minutes TTL
+    private static final int MAX_CACHE_ENTRIES = 1000;
+
+    private record CachedRetrieval(List<RetrievedChunk> chunks, long timestamp) {}
+    private final ConcurrentMap<String, CachedRetrieval> retrievalCache = new ConcurrentHashMap<>();
+
+    private final ExecutorService retrievalExecutor = Executors.newFixedThreadPool(
+            Math.max(2, Runtime.getRuntime().availableProcessors()),
+            runnable -> {
+                Thread thread = new Thread(runnable);
+                thread.setName("rag-retrieval-worker");
+                thread.setDaemon(true);
+                return thread;
+            }
+    );
 
     private final VectorStore vectorStore;
     private final DocumentIndexVersionService documentIndexVersionService;
@@ -41,7 +61,37 @@ public class DocumentRetrievalService {
     }
 
     /**
-     * Searches only chunks belonging to ACTIVE index versions.
+     * Pre-warms the Ollama embedding model and ChromaDB connection on startup
+     * to prevent first-query cold start latency spikes.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void preWarmEmbeddingModel() {
+        retrievalExecutor.submit(() -> {
+            try {
+                logger.info("Pre-warming Ollama embedding model and ChromaDB connection...");
+                SearchRequest searchRequest = SearchRequest.builder()
+                        .query("BMS College of Engineering Bengaluru")
+                        .topK(1)
+                        .similarityThreshold(0.01)
+                        .build();
+                vectorStore.similaritySearch(searchRequest);
+                logger.info("Ollama embedding model pre-warmed successfully.");
+            } catch (Exception e) {
+                logger.debug("Embedding pre-warming deferred or non-blocking: {}", e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Clears the in-memory retrieval cache when documents or index versions change.
+     */
+    public void clearCache() {
+        retrievalCache.clear();
+        logger.info("Document retrieval cache invalidated.");
+    }
+
+    /**
+     * Searches only chunks belonging to ACTIVE index versions with high-performance caching.
      */
     public List<RetrievedChunk> search(String query) {
 
@@ -67,44 +117,74 @@ public class DocumentRetrievalService {
                 return List.of();
             }
 
+            // Check high-speed retrieval cache
+            String normalizedKey = normalizeQueryKey(query, activeVersionIds);
+            CachedRetrieval cached = retrievalCache.get(normalizedKey);
+            if (cached != null && (System.currentTimeMillis() - cached.timestamp()) < CACHE_TTL_MS) {
+                logger.debug("Document retrieval cache HIT for query: '{}' (chunks={})", query, cached.chunks().size());
+                return cached.chunks();
+            }
+
             // Restrict ChromaDB search to active document versions.
             String versionFilter =
                     "indexVersionId in " + activeVersionIds;
 
             SearchRequest searchRequest =
                     SearchRequest.builder()
-                            .query(query)
+                            .query(query.trim())
                             .topK(topK)
                             .similarityThreshold(similarityThreshold)
                             .filterExpression(versionFilter)
                             .build();
 
-            List<Document> documents =
-                    vectorStore.similaritySearch(searchRequest);
+            Future<List<Document>> future = retrievalExecutor.submit(
+                    () -> vectorStore.similaritySearch(searchRequest)
+            );
 
-            if (documents == null) {
-                throw new IllegalStateException(
-                        "Vector store returned an invalid result."
-                );
+            List<Document> documents;
+            try {
+                documents = future.get(RETRIEVAL_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException te) {
+                future.cancel(true);
+                logger.warn("Vector similarity search timed out ({} ms) for query: '{}'. Gracefully continuing with AI intelligence.",
+                        RETRIEVAL_TIMEOUT_MS, query);
+                return List.of();
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                future.cancel(true);
+                return List.of();
             }
 
-            return documents.stream()
+            if (documents == null) {
+                return List.of();
+            }
+
+            List<RetrievedChunk> chunks = documents.stream()
                     .map(this::convertToRetrievedChunk)
                     .toList();
 
+            // Store in high-performance retrieval cache
+            if (retrievalCache.size() > MAX_CACHE_ENTRIES) {
+                cleanExpiredCache();
+            }
+            retrievalCache.put(normalizedKey, new CachedRetrieval(chunks, System.currentTimeMillis()));
+
+            return chunks;
+
         } catch (Exception e) {
-
-            logger.error(
-                    "Document retrieval failed. College knowledge base is unavailable.",
-                    e
-            );
-
-            throw new VectorStoreException(
-                    "The college knowledge base is temporarily unavailable. "
-                            + "Please try again shortly.",
-                    e
-            );
+            logger.warn("Document retrieval encountered an error for query: '{}'. Proceeding gracefully.", query, e);
+            return List.of();
         }
+    }
+
+    private String normalizeQueryKey(String query, List<Long> versions) {
+        String clean = query.trim().toLowerCase().replaceAll("\\s+", " ");
+        return clean + "|v=" + versions;
+    }
+
+    private void cleanExpiredCache() {
+        long now = System.currentTimeMillis();
+        retrievalCache.entrySet().removeIf(entry -> (now - entry.getValue().timestamp()) > CACHE_TTL_MS);
     }
 
     /**

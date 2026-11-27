@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import api, { VOICE_API_BASE_URL } from "../services/api";
+import api, { VOICE_API_BASE_URL, getAuthToken, refreshAuthToken } from "../services/api";
 
 // Module-level singletons for audio and cancellation management
 let activeAudio = null;
@@ -166,6 +166,13 @@ export const useChatStore = create((set, get) => ({
    * Immediately stops any current audio playback, releases audio elements and object URLs.
    */
   stopVoiceAudio: () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignored
+      }
+    }
     if (activeAudio) {
       try {
         activeAudio.pause();
@@ -220,7 +227,9 @@ export const useChatStore = create((set, get) => ({
       isProcessingVoice: false,
       isPlayingAudio: false,
       voiceAudioLevel: 0,
-      voiceError: null
+      voiceError: null,
+      voiceTranscript: "",
+      voiceResponse: ""
     });
   },
 
@@ -232,8 +241,10 @@ export const useChatStore = create((set, get) => ({
    * 4. Immediate spoken playback with race condition & interruption protection.
    */
   processVoiceAudio: async (audioBlob) => {
-    if (!audioBlob || audioBlob.size === 0) {
-      set({ voiceState: "idle", isRecording: false, isProcessingVoice: false });
+    if (!audioBlob || audioBlob.size === 0 || get().isProcessingVoice) {
+      if (!get().isProcessingVoice) {
+        set({ voiceState: "idle", isRecording: false });
+      }
       return;
     }
 
@@ -256,36 +267,63 @@ export const useChatStore = create((set, get) => ({
     });
 
     try {
-      // 1. Send speech audio to Groq Whisper Speech-to-Text with auth credentials
-      const token = localStorage.getItem("token");
-      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      // 1. Send speech audio to Groq Whisper Speech-to-Text with valid auth token
+      let token = await getAuthToken();
+      let authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
 
+      const fileExt = audioBlob.type?.includes("wav") ? "wav" : (audioBlob.type?.includes("mp4") ? "mp4" : "webm");
       const formData = new FormData();
-      formData.append("file", audioBlob, "recording.webm");
+      formData.append("file", audioBlob, `recording.${fileExt}`);
 
-      const sttRes = await fetch(`${VOICE_API_BASE_URL}/api/speech-to-text`, {
+      let sttRes = await fetch(`${VOICE_API_BASE_URL}/api/speech-to-text`, {
         method: "POST",
         headers: authHeaders,
         body: formData,
         signal: currentSignal
       });
 
+      // If token expired, refresh and retry once
+      if (sttRes.status === 401) {
+        token = await refreshAuthToken().catch(() => null);
+        if (token) {
+          authHeaders = { Authorization: `Bearer ${token}` };
+          sttRes = await fetch(`${VOICE_API_BASE_URL}/api/speech-to-text`, {
+            method: "POST",
+            headers: authHeaders,
+            body: formData,
+            signal: currentSignal
+          });
+        }
+      }
+
       if (currentSessionId !== voiceSessionSequence || currentSignal.aborted) {
         return; // Session aborted or superseded
       }
 
       if (!sttRes.ok) {
-        if (sttRes.status === 422) {
-          throw new Error("No speech detected. Please speak clearly into the microphone.");
+        const errorData = await sttRes.json().catch(() => ({}));
+        const detail = errorData?.detail || "";
+
+        if (sttRes.status === 422 || detail.toLowerCase().includes("no speech") || detail.toLowerCase().includes("could not transcribe") || detail.toLowerCase().includes("background noise")) {
+          throw new Error("No clear speech detected. Please speak clearly into your microphone and try again.");
         }
-        throw new Error("Speech transcription failed. Please try speaking again.");
+        if (sttRes.status === 401) {
+          throw new Error("Your login session has expired. Please refresh the page or log in again.");
+        }
+        if (sttRes.status === 429) {
+          throw new Error("Voice rate limit reached. Please wait a moment before speaking again.");
+        }
+        if (sttRes.status === 503) {
+          throw new Error("Voice transcription service is temporarily busy. Please try again shortly.");
+        }
+        throw new Error(detail || "Speech transcription failed. Please try speaking again.");
       }
 
       const sttData = await sttRes.json();
       const transcribedText = (sttData.transcribedText || "").trim();
 
       if (!transcribedText) {
-        throw new Error("No speech detected. Please speak clearly into the microphone.");
+        throw new Error("No clear speech detected. Please speak clearly into your microphone.");
       }
 
       set({ voiceTranscript: transcribedText });
@@ -347,11 +385,15 @@ export const useChatStore = create((set, get) => ({
   playVoiceTTS: async (text, expectedSessionId = null, externalSignal = null) => {
     if (!text || !text.trim()) return;
 
-    // Clean any residual markdown before requesting TTS
+    // Clean any residual markdown, tags, and convert currency/symbols for natural speech
     const cleanForSpeech = text
+      .replace(/\[SOURCE:\s*(?:PDF|GENERAL)\]/gi, "")
+      .replace(/\[(?:FOUND_IN_PDF|NOT_IN_PDF)\]/gi, "")
+      .replace(/₹\s*(\d+(?:\.\d+)?)\s*L(?:akhs?)?/gi, "$1 lakh rupees")
+      .replace(/₹\s*(\d+(?:,\d+)*)/g, "$1 rupees")
       .replace(/[*#`_~>]/g, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/https?:\/\/\S+/g, "official website")
+      .replace(/https?:\/\/\S+/g, "official college website")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -363,84 +405,154 @@ export const useChatStore = create((set, get) => ({
     const controller = externalSignal ? null : new AbortController();
     const signal = externalSignal || controller.signal;
 
-    try {
-      set({ isPlayingAudio: true, voiceState: "speaking" });
+    // 1. High-Performance Instant Speech Path (<50ms Time-To-Speech)
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(cleanForSpeech);
+        utterance.rate = 1.05;
+        utterance.pitch = 1.0;
 
-      const token = localStorage.getItem("token");
-      const headers = {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      };
+        const voices = window.speechSynthesis.getVoices();
+        const englishVoice =
+          voices.find(
+            (v) =>
+              v.lang.startsWith("en") &&
+              (v.name.includes("Natural") ||
+                v.name.includes("Google") ||
+                v.name.includes("Jenny") ||
+                v.name.includes("Guy") ||
+                v.name.includes("Samantha") ||
+                v.name.includes("Zira"))
+          ) || voices.find((v) => v.lang.startsWith("en"));
 
-      const res = await fetch(`${VOICE_API_BASE_URL}/api/text-to-speech`, {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify({ text: cleanForSpeech }),
-        signal: signal
-      });
+        if (englishVoice) {
+          utterance.voice = englishVoice;
+        }
 
-      if (sessionId !== voiceSessionSequence || signal.aborted) {
-        return;
-      }
-
-      if (!res.ok) {
-        throw new Error("Text-to-speech synthesis failed");
-      }
-
-      const blob = await res.blob();
-      if (sessionId !== voiceSessionSequence || signal.aborted) {
-        return;
-      }
-
-      const audioUrl = URL.createObjectURL(blob);
-      activeAudioUrl = audioUrl;
-
-      const audio = new Audio(audioUrl);
-      activeAudio = audio;
-
-      audio.onended = () => {
-        if (activeAudioUrl === audioUrl) {
-          try {
-            URL.revokeObjectURL(audioUrl);
-          } catch {
-            // Ignored
+        utterance.onstart = () => {
+          if (sessionId === voiceSessionSequence) {
+            set({ isPlayingAudio: true, voiceState: "speaking" });
           }
-          activeAudioUrl = null;
-        }
-        if (activeAudio === audio) {
-          activeAudio = null;
-        }
-        if (sessionId === voiceSessionSequence) {
-          set({ isPlayingAudio: false, voiceState: "idle" });
-        }
-      };
+        };
 
-      audio.onerror = (audioErr) => {
-        console.error("Audio playback error event:", audioErr);
-        if (activeAudioUrl === audioUrl) {
-          try {
-            URL.revokeObjectURL(audioUrl);
-          } catch {
-            // Ignored
+        utterance.onend = () => {
+          if (sessionId === voiceSessionSequence) {
+            set({ isPlayingAudio: false, voiceState: "idle" });
           }
-          activeAudioUrl = null;
-        }
-        if (activeAudio === audio) {
-          activeAudio = null;
-        }
-        if (sessionId === voiceSessionSequence) {
-          set({ isPlayingAudio: false, voiceState: "idle" });
-        }
-      };
+        };
 
-      await audio.play();
+        utterance.onerror = (e) => {
+          if (e.error === "canceled" || e.error === "interrupted") {
+            set({ isPlayingAudio: false, voiceState: "idle" });
+            return;
+          }
+          console.warn("SpeechSynthesis error, falling back to server TTS:", e);
+          fallbackServerTTS();
+        };
 
-    } catch (err) {
-      if (signal.aborted || sessionId !== voiceSessionSequence) {
+        window.speechSynthesis.speak(utterance);
         return;
+      } catch (e) {
+        console.warn("Browser speech synthesis unavailable, using server TTS:", e);
       }
-      console.error("TTS playback error:", err);
-      set({ isPlayingAudio: false, voiceState: "idle" });
     }
+
+    // 2. High-Fidelity Server Fallback Path (Gemini TTS)
+    async function fallbackServerTTS() {
+      try {
+        set({ isPlayingAudio: true, voiceState: "speaking" });
+
+        let token = await getAuthToken();
+        let headers = {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        };
+
+        let res = await fetch(`${VOICE_API_BASE_URL}/api/text-to-speech`, {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify({ text: cleanForSpeech }),
+          signal: signal
+        });
+
+        if (res.status === 401) {
+          token = await refreshAuthToken().catch(() => null);
+          if (token) {
+            headers.Authorization = `Bearer ${token}`;
+            res = await fetch(`${VOICE_API_BASE_URL}/api/text-to-speech`, {
+              method: "POST",
+              headers: headers,
+              body: JSON.stringify({ text: cleanForSpeech }),
+              signal: signal
+            });
+          }
+        }
+
+        if (sessionId !== voiceSessionSequence || signal.aborted) {
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error("Text-to-speech synthesis failed");
+        }
+
+        const blob = await res.blob();
+        if (sessionId !== voiceSessionSequence || signal.aborted) {
+          return;
+        }
+
+        const audioUrl = URL.createObjectURL(blob);
+        activeAudioUrl = audioUrl;
+
+        const audio = new Audio(audioUrl);
+        activeAudio = audio;
+
+        audio.onended = () => {
+          if (activeAudioUrl === audioUrl) {
+            try {
+              URL.revokeObjectURL(audioUrl);
+            } catch {
+              // Ignored
+            }
+            activeAudioUrl = null;
+          }
+          if (activeAudio === audio) {
+            activeAudio = null;
+          }
+          if (sessionId === voiceSessionSequence) {
+            set({ isPlayingAudio: false, voiceState: "idle" });
+          }
+        };
+
+        audio.onerror = (audioErr) => {
+          console.error("Audio playback error event:", audioErr);
+          if (activeAudioUrl === audioUrl) {
+            try {
+              URL.revokeObjectURL(audioUrl);
+            } catch {
+              // Ignored
+            }
+            activeAudioUrl = null;
+          }
+          if (activeAudio === audio) {
+            activeAudio = null;
+          }
+          if (sessionId === voiceSessionSequence) {
+            set({ isPlayingAudio: false, voiceState: "idle" });
+          }
+        };
+
+        await audio.play();
+      } catch (err) {
+        if (signal.aborted || sessionId !== voiceSessionSequence) {
+          return;
+        }
+        console.error("TTS playback error:", err);
+        set({ isPlayingAudio: false, voiceState: "idle" });
+      }
+    }
+
+    await fallbackServerTTS();
   }
 }));

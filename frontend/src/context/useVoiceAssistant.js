@@ -32,6 +32,10 @@ export function useVoiceAssistant() {
   const silenceTimerRef = useRef(null);
   const shouldProcessRef = useRef(false);
   const hasSpokenRef = useRef(false);
+  const speechStartTimeRef = useRef(0);
+  const ambientFloorRef = useRef(8);
+  const noiseFloorSumRef = useRef(0);
+  const calibrationFramesRef = useRef(0);
 
   // Helper to release hardware stream and audio context
   const releaseMedia = useCallback(() => {
@@ -94,6 +98,10 @@ export function useVoiceAssistant() {
     audioChunksRef.current = [];
     shouldProcessRef.current = false;
     hasSpokenRef.current = false;
+    speechStartTimeRef.current = 0;
+    calibrationFramesRef.current = 0;
+    noiseFloorSumRef.current = 0;
+    ambientFloorRef.current = 8;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       useChatStore.setState({
@@ -144,19 +152,50 @@ export function useVoiceAssistant() {
         const normalized = Math.min(100, Math.round((average / 128) * 100));
         setVoiceAudioLevel(normalized);
 
-        // Speech Activity Detection
-        if (normalized > 14) {
-          hasSpokenRef.current = true;
+        // Feedback prevention: if assistant is speaking or processing, mute VAD
+        const store = useChatStore.getState();
+        if (store.isPlayingAudio || store.isProcessingVoice) {
           if (silenceTimerRef.current) {
             clearTimeout(silenceTimerRef.current);
             silenceTimerRef.current = null;
           }
-        } else if (hasSpokenRef.current && normalized <= 10) {
-          // If the user has spoken and then paused for 1.4 seconds, auto-submit
+          hasSpokenRef.current = false;
+          animFrameRef.current = requestAnimationFrame(updateLevel);
+          return;
+        }
+
+        // Calibrate ambient noise floor
+        if (calibrationFramesRef.current < 10) {
+          calibrationFramesRef.current++;
+          noiseFloorSumRef.current += normalized;
+          ambientFloorRef.current = Math.round(noiseFloorSumRef.current / calibrationFramesRef.current);
+        }
+
+        const speechThreshold = Math.max(16, ambientFloorRef.current + 8);
+        const silenceThreshold = Math.max(10, ambientFloorRef.current + 3);
+
+        // Speech Activity Detection
+        if (normalized >= speechThreshold) {
+          if (!hasSpokenRef.current) {
+            speechStartTimeRef.current = Date.now();
+            hasSpokenRef.current = true;
+          }
+          if (silenceTimerRef.current) {
+            clearTimeout(silenceTimerRef.current);
+            silenceTimerRef.current = null;
+          }
+        } else if (hasSpokenRef.current && normalized <= silenceThreshold) {
           if (!silenceTimerRef.current) {
             silenceTimerRef.current = setTimeout(() => {
-              stopRecording();
-            }, 1400);
+              const duration = Date.now() - speechStartTimeRef.current;
+              // Require at least 350ms of speech to prevent mic clicks/coughs from triggering
+              if (duration >= 350) {
+                stopRecording();
+              } else {
+                hasSpokenRef.current = false;
+                silenceTimerRef.current = null;
+              }
+            }, 650);
           }
         }
 
@@ -189,6 +228,7 @@ export function useVoiceAssistant() {
         releaseMedia();
         const shouldProcess = shouldProcessRef.current;
         const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
 
         if (shouldProcess && chunks.length > 0) {
           const audioBlob = new Blob(chunks, { type: mimeType });

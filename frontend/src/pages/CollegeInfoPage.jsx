@@ -1,569 +1,248 @@
 import React, { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import AppLayout from "../components/AppLayout";
+import { Link } from "react-router-dom";
 import {
-  Search,
-  GraduationCap,
-  BookOpen,
-  Building2,
-  Users,
-  Library,
-  Microscope,
-  Wifi,
-  Utensils,
-  Bus,
-  HeartPulse,
-  BriefcaseBusiness,
-  ChevronDown,
-  ArrowUpRight,
-  Clock,
-  MapPin,
-  Phone,
-  Mail,
-  FileText,
-  X,
-  Home,
+  GraduationCap, BookOpen, Building2, Library, Microscope,
+  HeartPulse, BriefcaseBusiness, Clock, FileText, ChevronDown, ChevronUp,
+  Search, ArrowRight, ShieldCheck
 } from "lucide-react";
-import "./CollegeInfoPage.css";
 
-const categories = [
-  "All",
-  "Overview",
-  "Admissions",
-  "Academics",
-  "Facilities",
-  "Student Services",
-];
+const categories = ["All", "Admissions", "Academics", "Facilities", "Student Services"];
 
 const information = [
   {
     id: 1,
     category: "Admissions",
-    title: "Admission Process",
-    description:
-      "Learn about application steps, required documents and admission procedures.",
-    icon: GraduationCap,
-    color: "blue",
+    title: "Admission Process & Eligibility",
+    description: "Application stages, KCET, COMEDK, and management quota criteria.",
     details: [
-      "Review the eligibility requirements for your chosen programme.",
-      "Complete the college application form.",
-      "Submit the required academic and identity documents.",
-      "Follow the admission notification for the next steps.",
-    ],
+      "Review eligibility for undergraduate B.E or postgraduate M.Tech programmes.",
+      "Submit scorecards for KCET or COMEDK counseling rounds.",
+      "Provide original 10th and 12th marks cards, transfer certificate, and identity proofs.",
+      "Complete document verification at the central BMSCE admissions office."
+    ]
   },
   {
     id: 2,
     category: "Admissions",
-    title: "Eligibility Criteria",
-    description:
-      "Understand the academic qualifications required for admission.",
-    icon: FileText,
-    color: "purple",
+    title: "Cutoffs & Branch Allotment",
+    description: "Previous year rank cutoffs for Computer Science, Electronics, and allied branches.",
     details: [
-      "Eligibility requirements vary by programme.",
-      "Applicants should have the required qualifying examination certificates.",
-      "Some programmes may have additional selection requirements.",
-      "Check the official admission notification for current criteria.",
-    ],
+      "Computer Science & Engineering typically closes in top KCET ranks.",
+      "Information Science, AI & ML, and Electronics follow competitive thresholds.",
+      "Detailed cutoff matrix available in the AI Assistant knowledge base."
+    ]
   },
   {
     id: 3,
     category: "Academics",
-    title: "Courses and Programmes",
-    description:
-      "Explore undergraduate, postgraduate and other academic programmes.",
-    icon: BookOpen,
-    color: "green",
+    title: "Undergraduate & Postgraduate Courses",
+    description: "Autonomous curriculum affiliated with VTU and approved by AICTE.",
     details: [
-      "Undergraduate programmes",
-      "Postgraduate programmes",
-      "Professional and skill-development programmes",
-      "Programme duration and curriculum details",
-    ],
+      "14+ B.E undergraduate engineering disciplines.",
+      "M.Tech, MBA, MCA, and Doctoral research centres.",
+      "Choice Based Credit System (CBCS) with interdisciplinary electives.",
+      "Industry-aligned capstone projects and internships."
+    ]
   },
   {
     id: 4,
     category: "Academics",
-    title: "Academic Calendar",
-    description:
-      "Find information about semesters, examinations and academic activities.",
-    icon: Clock,
-    color: "orange",
+    title: "Academic Calendar & Examination Rules",
+    description: "CIE internal tests, semester end exams, and attendance requirements.",
     details: [
-      "Semester commencement and completion dates",
-      "Internal assessment schedules",
-      "Examination periods",
-      "Holidays and academic events",
-    ],
+      "Minimum 85% attendance required per subject for exam eligibility.",
+      "Continuous Internal Evaluation (CIE) accounts for 50% weightage.",
+      "Semester End Examinations (SEE) conducted at the end of each term.",
+      "Re-evaluation and makeup examination procedures via examination cell."
+    ]
   },
   {
     id: 5,
     category: "Facilities",
-    title: "Library",
-    description:
-      "Information about library resources, reading spaces and study facilities.",
-    icon: Library,
-    color: "blue",
+    title: "Central Library & Digital Repository",
+    description: "Extensive physical collection, IEEE Xplore access, and quiet study zones.",
     details: [
-      "Books and reference materials",
-      "Reading and study areas",
-      "Digital learning resources",
-      "Library membership and borrowing rules",
-    ],
+      "Over 100,000 volumes across technical and management domains.",
+      "Digital library with subscribed journals and NPTEL course videos.",
+      "RFID-enabled book issue and return kiosks.",
+      "Air-conditioned reading hall open extended hours during examinations."
+    ]
   },
   {
     id: 6,
     category: "Facilities",
-    title: "Laboratories",
-    description:
-      "Explore practical learning spaces and laboratory facilities.",
-    icon: Microscope,
-    color: "purple",
+    title: "Hostels & Dining Services",
+    description: "On-campus student residential accommodations and mess guidelines.",
     details: [
-      "Department-specific laboratories",
-      "Practical learning facilities",
-      "Equipment and computer resources",
-      "Laboratory usage guidelines",
-    ],
+      "Separate hostel blocks for boys and girls with 24/7 security.",
+      "Nutritious vegetarian and multi-cuisine dining facilities.",
+      "Wi-Fi connectivity, laundry services, and indoor recreation halls.",
+      "Biometric attendance and designated campus curfew hours."
+    ]
   },
   {
     id: 7,
-    category: "Facilities",
-    title: "Campus Facilities",
-    description:
-      "Discover food, transport, internet and other campus facilities.",
-    icon: Building2,
-    color: "green",
+    category: "Student Services",
+    title: "Training & Placement Cell",
+    description: "Campus recruitment drives, aptitude training, and corporate internships.",
     details: [
-      "Canteen and food services",
-      "Campus Wi-Fi facilities",
-      "Transportation information",
-      "Common areas and student spaces",
-    ],
+      "Over 300+ recruiters visit annually including top tech and core engineering firms.",
+      "Mock interviews, coding bootcamps, and soft skill workshops.",
+      "Pre-placement talks and summer internship facilitation.",
+      "Active alumni mentoring network across leading global enterprises."
+    ]
   },
   {
     id: 8,
     category: "Student Services",
-    title: "Student Support",
-    description:
-      "Find information about student guidance and support services.",
-    icon: HeartPulse,
-    color: "orange",
+    title: "Student Clubs & Co-curricular Activities",
+    description: "Technical societies, cultural clubs, sports teams, and Utsav fest.",
     details: [
-      "Student counselling and guidance",
-      "Academic support",
-      "Student welfare services",
-      "Support and grievance procedures",
-    ],
-  },
-  {
-    id: 9,
-    category: "Student Services",
-    title: "Placements and Careers",
-    description:
-      "Learn about career guidance, placement support and training.",
-    icon: BriefcaseBusiness,
-    color: "blue",
-    details: [
-      "Career guidance and counselling",
-      "Placement preparation activities",
-      "Interview and aptitude training",
-      "Internship and career opportunities",
-    ],
-  },
+      "Annual national cultural fest: BMSCE UTSAV.",
+      "Technical clubs: IEEE, ACM, Rotaract, Aerospace club, and Robotics.",
+      "Indoor sports complex, gymnasium, badminton courts, and basketball ground."
+    ]
+  }
 ];
 
 const faqs = [
   {
-    question: "How can I apply for admission?",
-    answer:
-      "Visit the Admissions section for an overview of the application process. Refer to the official college admission notification for current dates and instructions.",
+    q: "How are admissions conducted for B.E programs?",
+    a: "Undergraduate B.E admissions are primarily conducted through Karnataka Examination Authority (KEA / KCET) and COMEDK counseling. Management quota seats are administered directly per regulatory norms."
   },
   {
-    question: "Where can I find course information?",
-    answer:
-      "You can explore the Academics section on this page for programme and academic calendar information.",
+    q: "What is the minimum attendance requirement?",
+    a: "Students must maintain a minimum of 85% attendance in each registered theory and laboratory course to be eligible to appear for Semester End Examinations (SEE)."
   },
   {
-    question: "Does the college provide hostel facilities?",
-    answer:
-      "Hostel availability, eligibility and application procedures should be confirmed with the college administration.",
+    q: "How can I obtain hostel accommodation?",
+    a: "Hostel admission forms are distributed following branch enrollment at the Hostel Office. Allocation is made based on seat availability and distance."
   },
   {
-    question: "Where can I find the academic calendar?",
-    answer:
-      "Open the Academic Calendar card in the Academics section. The latest official calendar should be confirmed with the academic office.",
-  },
-  {
-    question: "How can I get placement assistance?",
-    answer:
-      "Contact the college placement or career guidance office for current placement activities and eligibility information.",
-  },
-];
-
-const quickFacts = [
-  { icon: BookOpen, label: "Academic Programmes", value: "View courses" },
-  { icon: Building2, label: "Campus Facilities", value: "Explore facilities" },
-  { icon: Users, label: "Student Services", value: "Get support" },
+    q: "Where is the administrative office located on campus?",
+    a: "The Administrative Office and Principal's Secretariat are located on the ground and first floors of the Main Academic Block near Gate 1."
+  }
 ];
 
 export default function CollegeInfoPage() {
-  const navigate = useNavigate();
-
   const [activeCategory, setActiveCategory] = useState("All");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedInfo, setSelectedInfo] = useState(null);
-  const [openFaq, setOpenFaq] = useState(0);
+  const [search, setSearch] = useState("");
+  const [expandedId, setExpandedId] = useState(null);
+  const [openFaq, setOpenFaq] = useState(null);
 
-  const filteredInformation = useMemo(() => {
+  const filtered = useMemo(() => {
     return information.filter((item) => {
-      const matchesCategory =
-        activeCategory === "All" || item.category === activeCategory;
-
-      const searchText =
-        `${item.title} ${item.description} ${item.category}`.toLowerCase();
-
-      return matchesCategory && searchText.includes(searchTerm.toLowerCase());
+      const matchCat = activeCategory === "All" || item.category === activeCategory;
+      const matchSearch =
+        item.title.toLowerCase().includes(search.toLowerCase()) ||
+        item.description.toLowerCase().includes(search.toLowerCase());
+      return matchCat && matchSearch;
     });
-  }, [activeCategory, searchTerm]);
-
-  function selectCategory(category) {
-    setActiveCategory(category);
-    document
-      .getElementById("college-information-list")
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  }, [activeCategory, search]);
 
   return (
-    <main className="college-info-page">
-      <div className="college-info-container">
-        <div className="college-info-top-navigation">
-          <div className="college-info-breadcrumb">
-            Workspace <span>/</span> College Information
-          </div>
+    <AppLayout activePage="College Guide">
+      <div className="eyebrow">COLLEGE GUIDE</div>
+      <h1>College information.</h1>
+      <p style={{ color: "var(--muted)", marginTop: "-12px", marginBottom: "24px" }}>
+        Official guidelines, academics, admissions, and student amenities at BMSCE.
+      </p>
 
-          <div className="college-info-navigation-buttons">
+      {/* Filter and Search Bar */}
+      <div className="card" style={{ marginBottom: "24px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
+          {categories.map((c) => (
             <button
+              key={c}
               type="button"
-              onClick={() => navigate(-1)}
-              className="college-info-back-button"
+              className={activeCategory === c ? "" : "secondary"}
+              onClick={() => setActiveCategory(c)}
+              style={{ padding: "8px 16px", borderRadius: "20px", fontSize: "13px" }}
             >
-              ← Back
+              {c}
             </button>
-
-            <button
-              type="button"
-              onClick={() => navigate("/")}
-              className="college-info-home-button"
-            >
-              <Home size={16} />
-              Home
-            </button>
-          </div>
+          ))}
         </div>
-        <section className="college-info-heading">
-          <div>
-            <span className="college-info-eyebrow">YOUR COLLEGE GUIDE</span>
-            <h1>College Information</h1>
-            <p>
-              Everything you need to know about college life, academics,
-              admissions and student services.
-            </p>
-          </div>
-          <div className="college-info-heading-icon">
-            <GraduationCap size={35} />
-          </div>
-        </section>
 
-        <section className="college-info-hero">
-          <div className="college-info-hero-content">
-            <span className="college-info-hero-label">
-              <GraduationCap size={16} /> YOUR COLLEGE COMPANION
-            </span>
-            <h2>
-              Discover more.
-              <br />
-              <span>Learn with confidence.</span>
-            </h2>
-            <p>
-              Explore useful information about admissions, academics,
-              facilities and everything that supports your student journey.
-            </p>
-
-            <div className="college-info-hero-actions">
-              <button
-                type="button"
-                onClick={() => selectCategory("Admissions")}
-              >
-                Explore Admissions <ArrowUpRight size={16} />
-              </button>
-              <button
-                type="button"
-                className="college-info-hero-secondary"
-                onClick={() => selectCategory("Academics")}
-              >
-                View Academics
-              </button>
-            </div>
-          </div>
-
-          <div className="college-info-hero-art">
-            <div className="college-info-art-circle">
-              <GraduationCap size={76} strokeWidth={1.4} />
-            </div>
-            <div className="college-info-floating-card floating-card-one">
-              <BookOpen size={20} />
-              <span>
-                <strong>Academic resources</strong>
-                <small>Explore programmes</small>
-              </span>
-            </div>
-            <div className="college-info-floating-card floating-card-two">
-              <MapPin size={20} />
-              <span>
-                <strong>Campus facilities</strong>
-                <small>Find useful services</small>
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section className="college-info-quick-grid">
-          {quickFacts.map((fact) => {
-            const Icon = fact.icon;
-            const targetCategory =
-              fact.label === "Academic Programmes"
-                ? "Academics"
-                : fact.label === "Campus Facilities"
-                  ? "Facilities"
-                  : "Student Services";
-
-            return (
-              <button
-                type="button"
-                className="college-info-quick-card"
-                key={fact.label}
-                onClick={() => selectCategory(targetCategory)}
-              >
-                <span className="college-info-quick-icon">
-                  <Icon size={21} />
-                </span>
-                <span className="college-info-quick-text">
-                  <strong>{fact.label}</strong>
-                  <small>{fact.value}</small>
-                </span>
-                <ArrowUpRight size={17} className="college-info-quick-arrow" />
-              </button>
-            );
-          })}
-        </section>
-
-        <section className="college-info-content-section" id="college-information-list">
-          <div className="college-info-section-heading">
-            <div>
-              <span className="college-info-eyebrow">EXPLORE YOUR COLLEGE</span>
-              <h2>Information directory</h2>
-              <p>Find the information you're looking for.</p>
-            </div>
-            <span className="college-info-result-count">
-              {filteredInformation.length} topics
-            </span>
-          </div>
-
-          <div className="college-info-controls">
-            <div className="college-info-search">
-              <Search size={18} />
-              <input
-                type="search"
-                placeholder="Search college information..."
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-              />
-              {searchTerm && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchTerm("")}
-                >
-                  <X size={16} />
-                </button>
-              )}
-            </div>
-
-            <div className="college-info-filters">
-              {categories.map((category) => (
-                <button
-                  type="button"
-                  key={category}
-                  className={activeCategory === category ? "active" : ""}
-                  onClick={() => setActiveCategory(category)}
-                >
-                  {category}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="college-info-card-grid">
-            {filteredInformation.map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <article className="college-info-card" key={item.id}>
-                  <div className="college-info-card-top">
-                    <span className={`college-info-card-icon ${item.color}`}>
-                      <Icon size={22} />
-                    </span>
-                    <span className="college-info-card-category">
-                      {item.category}
-                    </span>
-                  </div>
-
-                  <h3>{item.title}</h3>
-                  <p>{item.description}</p>
-
-                  <button
-                    type="button"
-                    className="college-info-card-link"
-                    onClick={() => setSelectedInfo(item)}
-                  >
-                    Read information <ArrowUpRight size={16} />
-                  </button>
-                </article>
-              );
-            })}
-          </div>
-
-          {filteredInformation.length === 0 && (
-            <div className="college-info-empty">
-              <Search size={28} />
-              <h3>No information found</h3>
-              <p>Try a different search term or category.</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchTerm("");
-                  setActiveCategory("All");
-                }}
-              >
-                Clear filters
-              </button>
-            </div>
-          )}
-        </section>
-
-        <section className="college-info-faq-section">
-          <div className="college-info-section-heading">
-            <div>
-              <span className="college-info-eyebrow">NEED SOME HELP?</span>
-              <h2>Frequently asked questions</h2>
-              <p>Quick answers to common college-related questions.</p>
-            </div>
-          </div>
-
-          <div className="college-info-faq-list">
-            {faqs.map((faq, index) => {
-              const isOpen = openFaq === index;
-
-              return (
-                <div
-                  className={`college-info-faq ${isOpen ? "open" : ""}`}
-                  key={faq.question}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaq(isOpen ? -1 : index)}
-                  >
-                    <span>{faq.question}</span>
-                    <ChevronDown size={19} />
-                  </button>
-
-                  {isOpen && <p>{faq.answer}</p>}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="college-info-contact">
-          <div className="college-info-contact-icon">
-            <Users size={25} />
-          </div>
-          <div>
-            <h2>Need more information?</h2>
-            <p>
-              Contact the appropriate college office for verified details
-              about admissions, academics and student services.
-            </p>
-          </div>
-          <div className="college-info-contact-details">
-            <span><Phone size={15} /> College office</span>
-            <span><Mail size={15} /> Official email</span>
-          </div>
-        </section>
-
-        <p className="college-info-disclaimer">
-          Note: This page currently contains sample information for frontend
-          development. Replace it with verified college details before
-          publishing.
-        </p>
+        <div style={{ position: "relative" }}>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search guidelines, courses, hostels, rules..."
+            aria-label="Search college information"
+          />
+        </div>
       </div>
 
-      {selectedInfo && (
-        <div
-          className="college-info-modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setSelectedInfo(null);
-            }
-          }}
-        >
-          <div
-            className="college-info-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="college-info-modal-title"
-          >
-            <div className="college-info-modal-header">
-              <div>
-                <span>{selectedInfo.category}</span>
-                <h2 id="college-info-modal-title">{selectedInfo.title}</h2>
-              </div>
+      {/* Information Cards Grid */}
+      <div className="grid" style={{ marginBottom: "28px" }}>
+        {filtered.map((item) => {
+          const isExpanded = expandedId === item.id;
+          return (
+            <article key={item.id} className="card">
+              <span className="symbol">
+                {item.category === "Admissions" ? "🎓" :
+                 item.category === "Academics" ? "📖" :
+                 item.category === "Facilities" ? "🏛️" : "🤝"}
+              </span>
+              <span className="eyebrow">{item.category}</span>
+              <h3 style={{ marginTop: "6px" }}>{item.title}</h3>
+              <p>{item.description}</p>
+
+              {isExpanded && (
+                <ul style={{ margin: "14px 0", paddingLeft: "18px", color: "var(--navy)", fontSize: "14px", lineHeight: "1.6" }}>
+                  {item.details.map((d, i) => (
+                    <li key={i} style={{ margin: "4px 0" }}>{d}</li>
+                  ))}
+                </ul>
+              )}
+
               <button
                 type="button"
-                aria-label="Close information"
-                onClick={() => setSelectedInfo(null)}
+                className="secondary"
+                onClick={() => setExpandedId(isExpanded ? null : item.id)}
+                style={{ width: "100%", marginTop: "10px" }}
               >
-                <X size={20} />
+                {isExpanded ? "Show less ↑" : "Read details ↓"}
               </button>
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Frequently Asked Questions */}
+      <div className="card" style={{ marginBottom: "24px" }}>
+        <h3 style={{ marginBottom: "14px" }}>Frequently Asked Questions</h3>
+        {faqs.map((f, i) => {
+          const isOpen = openFaq === i;
+          return (
+            <div key={i} className="line" style={{ flexDirection: "column", alignItems: "stretch", cursor: "pointer" }} onClick={() => setOpenFaq(isOpen ? null : i)}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong>{f.q}</strong>
+                <span className="muted">{isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
+              </div>
+              {isOpen && (
+                <p style={{ margin: "8px 0 0", color: "var(--muted)", fontSize: "14px", lineHeight: "1.6" }}>
+                  {f.a}
+                </p>
+              )}
             </div>
+          );
+        })}
+      </div>
 
-            <p className="college-info-modal-description">
-              {selectedInfo.description}
-            </p>
-
-            <h3>Information</h3>
-            <ul>
-              {selectedInfo.details.map((detail) => (
-                <li key={detail}>{detail}</li>
-              ))}
-            </ul>
-
-            <div className="college-info-modal-note">
-              Please confirm current requirements and dates with the
-              appropriate college office.
-            </div>
-
-            <button
-              type="button"
-              className="college-info-modal-close"
-              onClick={() => setSelectedInfo(null)}
-            >
-              Close
-            </button>
-          </div>
+      {/* Grounded Assistance Line */}
+      <div className="strip" style={{ borderRadius: "8px" }}>
+        <div>
+          <strong>Have specific questions not covered here?</strong>
+          <br />
+          <small>Ask the AI Assistant for verified answers grounded in official college PDFs.</small>
         </div>
-      )}
-    </main>
+        <Link to="/chat">
+          <button type="button">Ask AI Assistant →</button>
+        </Link>
+      </div>
+    </AppLayout>
   );
 }

@@ -164,4 +164,25 @@ public class ChatPersistenceService {
                 .map(ChatConversationResponse::from)
                 .toList();
     }
+
+    // Fetch the most recent messages for conversation memory in LLM prompts
+    @Transactional(readOnly = true)
+    public List<ChatMessageResponse> getRecentMessages(
+            Long conversationId,
+            String userEmail,
+            int limit) {
+
+        if (conversationId == null || userEmail == null) {
+            return List.of();
+        }
+        try {
+            List<ChatMessageResponse> messages = getConversationMessages(conversationId, userEmail);
+            if (messages.size() <= limit) {
+                return messages;
+            }
+            return messages.subList(messages.size() - limit, messages.size());
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
 }

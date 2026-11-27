@@ -34,6 +34,17 @@ public class ChatController {
 
         return ResponseEntity.ok(response);
     }
+
+    @PostMapping(value = "/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public reactor.core.publisher.Flux<String> streamChat(
+            @Valid @RequestBody ChatRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        return chatService.streamChat(
+                request,
+                jwt.getSubject()
+        );
+    }
     @GetMapping("/conversations/{conversationId}/messages")
     public ResponseEntity<List<ChatMessageResponse>> getConversationMessages(
             @PathVariable Long conversationId,

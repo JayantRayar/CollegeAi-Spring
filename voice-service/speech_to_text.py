@@ -30,18 +30,21 @@ ALLOWED_AUDIO_MIME_TYPES = {
 # Maximum audio file size accepted (25 MB — Groq Whisper's API limit)
 MAX_AUDIO_SIZE_BYTES = 25 * 1024 * 1024
 
-# Domain vocabulary prompt to prime Whisper for high-accuracy BMSCE college transcription
+# Domain vocabulary prompt to prime Whisper for high-accuracy BMSCE college transcription & Indian accents
 BMSCE_DOMAIN_PROMPT = (
-    "BMS College of Engineering, BMSCE, Bengaluru, Basavanagudi, "
-    "KCET, COMEDK, PGCET, VTU, admissions, cutoffs, engineering, "
-    "computer science, electrical, mechanical, civil, hostel, fees, campus, syllabus."
+    "BMS College of Engineering, BMSCE, Bengaluru, Bangalore, Basavanagudi, "
+    "Bull Temple Road, VTU, Visvesvaraya Technological University, KCET, COMEDK, PGCET, "
+    "admissions, management quota, fee structure, cutoffs, engineering, CSE, ISE, AIML, "
+    "ECE, EEE, Mechanical, Civil, MBA, MCA, M.Tech, hostel, mess, campus, placements, "
+    "syllabus, semester, CGPA, credits, library, sports, fest, Utsav."
 )
 
 # Known Whisper hallucinations when given background noise or trailing silence
 WHISPER_HALLUCINATIONS = {
     "thank you.", "thank you", "thanks for watching", "thanks for watching.",
     "subtitles by the amara.org community", "subtitles by", "you", ".",
-    "(music)", "[music]", "[applause]", "(applause)", "bye.", "bye"
+    "(music)", "[music]", "[applause]", "(applause)", "bye.", "bye",
+    "so", "yeah", "okay", "um", "uh"
 }
 
 
@@ -59,12 +62,13 @@ def _get_groq_client() -> Groq:
 _client = _get_groq_client()
 
 
-def transcribe_audio(audio_path: str) -> str:
+def transcribe_audio(audio_path: str, content_type: str = "audio/webm") -> str:
     """
     Converts an audio file to English text using Groq Whisper.
 
     Args:
         audio_path: Absolute path to the audio file on disk.
+        content_type: Explicit audio MIME type (e.g. 'audio/webm', 'audio/wav').
 
     Returns:
         Transcribed text string. Never returns an empty string
@@ -73,20 +77,37 @@ def transcribe_audio(audio_path: str) -> str:
     Raises:
         RuntimeError: If Groq Whisper returns no transcription or background hallucination.
     """
-    logger.info("Transcribing audio file: %s", os.path.basename(audio_path))
+    logger.info("Transcribing audio file: %s (MIME: %s)", os.path.basename(audio_path), content_type)
     start_time = time.time()
 
+    groq_mime = content_type if content_type in ALLOWED_AUDIO_MIME_TYPES else "audio/webm"
+
     with open(audio_path, "rb") as audio_file:
-        transcription = _client.audio.transcriptions.create(
-            # Pass only the basename — the tuple form is (filename, bytes).
-            # Using only uuid-based temp name avoids leaking original filename.
-            file=(os.path.basename(audio_path), audio_file.read()),
-            model="whisper-large-v3-turbo",
-            language="en",
-            prompt=BMSCE_DOMAIN_PROMPT,
-            temperature=0.0,
-            response_format="text"
-        )
+        audio_bytes = audio_file.read()
+        file_tuple = (os.path.basename(audio_path), audio_bytes, groq_mime)
+
+        transcription = None
+        # Try primary fast model: whisper-large-v3-turbo
+        try:
+            transcription = _client.audio.transcriptions.create(
+                file=file_tuple,
+                model="whisper-large-v3-turbo",
+                language="en",
+                prompt=BMSCE_DOMAIN_PROMPT,
+                temperature=0.0,
+                response_format="text"
+            )
+        except Exception as e:
+            logger.warning("Whisper turbo model attempt failed (%s), falling back to whisper-large-v3", e)
+            file_tuple = (os.path.basename(audio_path), audio_bytes, groq_mime)
+            transcription = _client.audio.transcriptions.create(
+                file=file_tuple,
+                model="whisper-large-v3",
+                language="en",
+                prompt=BMSCE_DOMAIN_PROMPT,
+                temperature=0.0,
+                response_format="text"
+            )
 
     if not transcription or not str(transcription).strip():
         raise RuntimeError(
@@ -96,8 +117,9 @@ def transcribe_audio(audio_path: str) -> str:
 
     result = str(transcription).strip()
 
-    # Filter background noise hallucinations
-    if result.lower().strip() in WHISPER_HALLUCINATIONS:
+    # Filter background noise hallucinations or ultra-short artifacts
+    cleaned = result.lower().strip().rstrip(".!?")
+    if cleaned in WHISPER_HALLUCINATIONS or len(cleaned) < 2:
         logger.info("Discarded Whisper noise hallucination: '%s'", result)
         raise RuntimeError(
             "Whisper detected only background noise or inaudible sound."

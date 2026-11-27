@@ -184,7 +184,8 @@ def authenticate_voice_request(
 
         payload = json.loads(b64url_decode(payload_b64).decode("utf-8"))
         exp = payload.get("exp")
-        if exp and exp < time.time():
+        # Allow 60 seconds leeway for minor clock skew
+        if exp and exp < (time.time() - 60):
             raise ValueError("Token expired")
 
         return payload
@@ -353,7 +354,7 @@ async def speech_to_text(
 
         # --- Transcribe ---
         try:
-            transcribed_text = transcribe_audio(tmp_path)
+            transcribed_text = transcribe_audio(tmp_path, content_type=base_mime)
         except RuntimeError as e:
             logger.warning("Groq Whisper returned empty transcription: %s", e)
             raise HTTPException(
