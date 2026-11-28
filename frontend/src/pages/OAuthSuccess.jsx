@@ -18,7 +18,8 @@ function OAuthSuccess() {
     exchangeStarted.current = true;
 
     const exchangeCodeForToken = async () => {
-      const params = new URLSearchParams(window.location.search);
+      const searchStr = window.location.search || (window.location.hash.includes("?") ? window.location.hash.substring(window.location.hash.indexOf("?")) : "");
+      const params = new URLSearchParams(searchStr);
       const code = params.get("code");
 
       if (!code) {
@@ -44,6 +45,9 @@ function OAuthSuccess() {
 
         // Store access token consistently across the application
         localStorage.setItem("token", data.token);
+        if (api.defaults?.headers?.common) {
+          api.defaults.headers.common["Authorization"] = `Bearer ${data.token}`;
+        }
 
         // Store user payload if present, and update AuthContext immediately
         if (data.user) {
