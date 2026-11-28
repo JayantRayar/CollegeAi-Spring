@@ -5,17 +5,57 @@ FROM maven:3.9-eclipse-temurin-17-alpine AS builder
 
 WORKDIR /build
 
-# Copy only pom.xml first to leverage Docker layer caching for dependencies
+# Configure Maven HTTP Wagon: disable keep-alive pooling to prevent handshake/socket termination
+# drops from Google Cloud Storage mirror, and enable up to 5 retries on transient network disconnects
+ENV MAVEN_OPTS="-Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentRetryEnabled=true"
+
+# Copy Maven settings configured with Google Maven Central mirror to prevent HTTP 429 rate limits
+COPY settings.xml /root/.m2/settings.xml
+COPY settings.xml .
 COPY pom.xml .
 
-# Download dependencies offline to accelerate subsequent builds
-RUN mvn dependency:go-offline -B || true
+# Download dependencies with bounded retries and fail-fast error handling using Google mirror
+RUN set -e; \
+    max_retries=3; \
+    count=0; \
+    until [ "$count" -ge "$max_retries" ]; do \
+        mvn dependency:resolve -B -s settings.xml \
+            -Dmaven.wagon.http.retryHandler.count=3 \
+            -Dmaven.wagon.http.retryHandler.requestSentRetryEnabled=true \
+            --no-transfer-progress && break; \
+        count=$((count + 1)); \
+        if [ "$count" -lt "$max_retries" ]; then \
+            echo "Dependency resolution attempt $count failed. Retrying in 5s..." >&2; \
+            sleep 5; \
+        fi; \
+    done; \
+    if [ "$count" -ge "$max_retries" ]; then \
+        echo "Failed to resolve dependencies after $max_retries attempts." >&2; \
+        exit 1; \
+    fi
 
 # Copy application source code
 COPY src ./src
 
-# Package application JAR without running tests
-RUN mvn clean package -DskipTests --no-transfer-progress
+# Package application JAR without running tests, with bounded retries and fail-fast error handling
+RUN set -e; \
+    max_retries=3; \
+    count=0; \
+    until [ "$count" -ge "$max_retries" ]; do \
+        mvn clean package -DskipTests -B -s settings.xml \
+            -Dmaven.wagon.http.retryHandler.count=3 \
+            -Dmaven.wagon.http.retryHandler.requestSentRetryEnabled=true \
+            --no-transfer-progress && break; \
+        count=$((count + 1)); \
+        if [ "$count" -lt "$max_retries" ]; then \
+            echo "Build attempt $count failed. Retrying in 5s..." >&2; \
+            sleep 5; \
+        fi; \
+    done; \
+    if [ "$count" -ge "$max_retries" ]; then \
+        echo "Maven build failed after $max_retries attempts." >&2; \
+        exit 1; \
+    fi
 
 # ==============================================================================
 # Stage 2: Minimal, production-ready JRE runtime optimized for Render 512 MB RAM

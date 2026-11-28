@@ -92,8 +92,13 @@ public class CsrfOriginValidationFilter extends OncePerRequestFilter {
         if (allowedOrigin == null || allowedOrigin.isBlank()) {
             return true;
         }
-        String cleanAllowed = allowedOrigin.trim().replaceAll("/+$", "");
         String cleanIncoming = incoming.trim().replaceAll("/+$", "");
-        return cleanAllowed.equalsIgnoreCase(cleanIncoming);
+        return java.util.Arrays.stream(allowedOrigin.split(","))
+                .map(String::trim)
+                .map(s -> s.replaceAll("/+$", ""))
+                .filter(s -> !s.isEmpty())
+                .anyMatch(s -> s.equalsIgnoreCase(cleanIncoming)
+                        || ("https://" + s).equalsIgnoreCase(cleanIncoming)
+                        || ("http://" + s).equalsIgnoreCase(cleanIncoming));
     }
 }

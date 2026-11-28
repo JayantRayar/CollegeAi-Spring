@@ -25,6 +25,13 @@ public class CorsConfig {
         List<String> origins = Arrays.stream(allowedOrigin.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
+                .flatMap(s -> {
+                    if (!s.startsWith("http://") && !s.startsWith("https://")) {
+                        return java.util.stream.Stream.of("https://" + s, "http://" + s, s);
+                    }
+                    return java.util.stream.Stream.of(s);
+                })
+                .distinct()
                 .toList();
 
         configuration.setAllowedOrigins(origins);

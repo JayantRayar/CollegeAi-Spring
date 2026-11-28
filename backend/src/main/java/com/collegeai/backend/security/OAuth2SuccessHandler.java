@@ -84,8 +84,12 @@ public class OAuth2SuccessHandler
         //
         // Only the temporary authorization code is placed
         // in the URL. The JWT is NOT placed in the URL.
+        String baseOrigin = frontendOrigin.split(",")[0].trim().replaceAll("/+$", "");
+        if (!baseOrigin.startsWith("http://") && !baseOrigin.startsWith("https://")) {
+            baseOrigin = "https://" + baseOrigin;
+        }
         String frontendUrl =
-                frontendOrigin.replaceAll("/+$", "")
+                baseOrigin
                         + "/oauth-success?code="
                         + code;
 
