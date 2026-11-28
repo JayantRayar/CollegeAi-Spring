@@ -1,0 +1,30 @@
+# Build and binary artifacts
+target/
+*.class
+*.jar
+*.war
+
+# Maven wrapper and local cache
+.mvn/
+mvnw
+mvnw.cmd
+
+# IDE and editor files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Git metadata
+.git/
+.gitignore
+.gitattributes
+
+# Documentation and logs
+HELP.md
+*.log
+
+# Docker artifacts
+Dockerfile
+.dockerignore
