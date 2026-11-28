@@ -28,7 +28,7 @@ public class DocumentProcessingService {
     private final DocumentVectorStoreService documentVectorStoreService;
     private final CloudinaryService cloudinaryService;
     private final DocumentIndexVersionService documentIndexVersionService;
-    private final ChromaIndexVerificationService chromaIndexVerificationService;
+    private final PgVectorIndexVerificationService pgVectorIndexVerificationService;
 
     public DocumentProcessingService(
             DocumentRepository documentRepository,
@@ -38,7 +38,7 @@ public class DocumentProcessingService {
             DocumentVectorStoreService documentVectorStoreService,
             CloudinaryService cloudinaryService,
             DocumentIndexVersionService documentIndexVersionService,
-            ChromaIndexVerificationService chromaIndexVerificationService,
+            PgVectorIndexVerificationService pgVectorIndexVerificationService,
             DocumentIndexVersionRepository documentIndexVersionRepository,
             DocumentProcessingJobRepository documentProcessingJobRepository
     ) {
@@ -51,7 +51,7 @@ public class DocumentProcessingService {
         this.documentVectorStoreService = documentVectorStoreService;
         this.cloudinaryService = cloudinaryService;
         this.documentIndexVersionService = documentIndexVersionService;
-        this.chromaIndexVerificationService = chromaIndexVerificationService;
+        this.pgVectorIndexVerificationService = pgVectorIndexVerificationService;
     }
 
     /**
@@ -122,11 +122,11 @@ public class DocumentProcessingService {
                 );
             }
 
-            // Store the new version's chunks in ChromaDB.
+            // Store the new version's chunks in pgvector.
             documentVectorStoreService.storeChunks(chunks);
 
-            // Verify that every expected chunk was stored successfully.
-            chromaIndexVerificationService.verifyChunks(
+            // Verify that every expected chunk was stored successfully in pgvector.
+            pgVectorIndexVerificationService.verifyChunks(
                     indexVersionId,
                     chunks
             );

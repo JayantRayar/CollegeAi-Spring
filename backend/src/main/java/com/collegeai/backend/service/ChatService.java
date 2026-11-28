@@ -107,7 +107,7 @@ public class ChatService {
         String retrievalFailureReason = null;
         long retrievalStart = System.currentTimeMillis();
 
-        // 1. Vector Retrieval from ChromaDB
+        // 1. Vector Retrieval from pgvector
         try {
             List<RetrievedChunk> chunks = documentRetrievalService.search(retrievalQuery);
             if (chunks != null && !chunks.isEmpty()) {
@@ -252,7 +252,7 @@ public class ChatService {
     }
 
     /**
-     * Generates a response when candidate PDF chunks were retrieved from ChromaDB.
+     * Generates a response when candidate PDF chunks were retrieved from pgvector.
      * Evaluates context and generates grounded or fallback response in a single LLM round-trip.
      */
     private ChatResponse answerWithCandidateContext(

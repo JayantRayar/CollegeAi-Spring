@@ -233,7 +233,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request) {
 
         logger.error(
-                "ChromaDB vector store error on request: {}",
+                "Vector store error on request: {}",
                 request.getRequestURI(),
                 exception
         );

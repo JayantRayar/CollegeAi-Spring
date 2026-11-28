@@ -9,7 +9,7 @@ import java.util.Arrays;
 
 /**
  * Test controller used to verify that
- * Spring AI can generate embeddings using Ollama in test environments.
+ * Spring AI can generate embeddings using Gemini Embedding API in test environments.
  */
 @Profile("test")
 @RestController

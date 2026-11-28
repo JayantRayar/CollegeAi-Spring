@@ -6,7 +6,9 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -86,11 +88,13 @@ public class DocumentChunkingService {
 
                     // Include version ID to prevent collisions
                     // between chunks belonging to different versions.
-                    String chunkId =
+                    // Generate deterministic UUID for compatibility with pgvector's UUID id column.
+                    String rawChunkKey =
                             "document-" + documentId
                                     + "-version-" + indexVersionId
                                     + "-page-" + pageNumber
                                     + "-chunk-" + chunkNumber;
+                    String chunkId = UUID.nameUUIDFromBytes(rawChunkKey.getBytes(StandardCharsets.UTF_8)).toString();
 
                     return new DocumentChunk(
                             chunkId,

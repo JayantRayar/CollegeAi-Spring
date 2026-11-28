@@ -61,21 +61,21 @@ public class DocumentRetrievalService {
     }
 
     /**
-     * Pre-warms the Ollama embedding model and ChromaDB connection on startup
+     * Pre-warms the Gemini embedding model and pgvector connection on startup
      * to prevent first-query cold start latency spikes.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void preWarmEmbeddingModel() {
         retrievalExecutor.submit(() -> {
             try {
-                logger.info("Pre-warming Ollama embedding model and ChromaDB connection...");
+                logger.info("Pre-warming Gemini embedding model and pgvector connection...");
                 SearchRequest searchRequest = SearchRequest.builder()
                         .query("BMS College of Engineering Bengaluru")
                         .topK(1)
                         .similarityThreshold(0.01)
                         .build();
                 vectorStore.similaritySearch(searchRequest);
-                logger.info("Ollama embedding model pre-warmed successfully.");
+                logger.info("Gemini embedding model and pgvector pre-warmed successfully.");
             } catch (Exception e) {
                 logger.debug("Embedding pre-warming deferred or non-blocking: {}", e.getMessage());
             }
@@ -227,11 +227,16 @@ public class DocumentRetrievalService {
     ) {
         Object value = requireMetadataValue(metadata, key);
 
-        if (!(value instanceof Number number)) {
-            throw invalidMetadata(key, "a numeric value");
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String str) {
+            try {
+                return Long.parseLong(str.trim());
+            } catch (NumberFormatException ignored) {}
         }
 
-        return number.longValue();
+        throw invalidMetadata(key, "a numeric value");
     }
 
     private Integer requireInteger(
@@ -240,19 +245,24 @@ public class DocumentRetrievalService {
     ) {
         Object value = requireMetadataValue(metadata, key);
 
-        if (!(value instanceof Number number)) {
-            throw invalidMetadata(key, "a numeric value");
+        if (value instanceof Number number) {
+            long numericValue = number.longValue();
+
+            if (numericValue < Integer.MIN_VALUE
+                    || numericValue > Integer.MAX_VALUE
+                    || number.doubleValue() != numericValue) {
+                throw invalidMetadata(key, "a valid integer");
+            }
+
+            return (int) numericValue;
+        }
+        if (value instanceof String str) {
+            try {
+                return Integer.parseInt(str.trim());
+            } catch (NumberFormatException ignored) {}
         }
 
-        long numericValue = number.longValue();
-
-        if (numericValue < Integer.MIN_VALUE
-                || numericValue > Integer.MAX_VALUE
-                || number.doubleValue() != numericValue) {
-            throw invalidMetadata(key, "a valid integer");
-        }
-
-        return (int) numericValue;
+        throw invalidMetadata(key, "a numeric value");
     }
 
     private String requireString(

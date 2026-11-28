@@ -27,7 +27,7 @@ public class DocumentVectorStoreService {
 
     /**
      * Converts document chunks into vector documents
-     * and stores them in ChromaDB.
+     * and stores them in pgvector.
      */
     public void storeChunks(List<DocumentChunk> chunks) {
 

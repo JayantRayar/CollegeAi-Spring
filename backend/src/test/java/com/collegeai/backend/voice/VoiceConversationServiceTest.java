@@ -138,7 +138,7 @@ class VoiceConversationServiceTest {
         ReflectionTestUtils.setField(realChatService, "chatClient", chatClient);
 
         when(documentRetrievalService.search(anyString()))
-                .thenThrow(new VectorStoreException("ChromaDB connection refused", new RuntimeException("connection refused")));
+                .thenThrow(new VectorStoreException("pgvector connection refused", new RuntimeException("connection refused")));
 
         when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
                 .thenReturn("BMS College of Engineering is located in Basavanagudi, Bengaluru.");
