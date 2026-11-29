@@ -23,7 +23,7 @@ public class EnvironmentValidationConfig {
     @Value("${jwt.secret}")
     private String jwtSecret;
 
-    @Value("${spring.ai.google.genai.api-key:dummy_gemini_key}")
+    @Value("${spring.ai.google.genai.embedding.api-key:${spring.ai.google.genai.api-key:${GEMINI_API_KEY:dummy_gemini_key}}}")
     private String geminiApiKey;
 
     @Value("${app.cookie.secure:false}")

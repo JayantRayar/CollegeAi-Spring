@@ -196,11 +196,11 @@ export function RegisterPage() {
     const trimmedEmail = email.trim();
     if (!trimmedName) return setError("Please enter your full name.");
     if (!trimmedEmail) return setError("Please enter your email address.");
-    if (!password || password.length < 6) return setError("Password must be at least 6 characters.");
+    if (!password || password.length < 8) return setError("Password must be at least 8 characters.");
 
     try {
       setLoading(true);
-      await register(trimmedEmail, password, trimmedName);
+      await register(trimmedName, trimmedEmail, password);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || "Registration failed. Please check your information.");
@@ -257,7 +257,7 @@ export function RegisterPage() {
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                   required
                   autoComplete="new-password"
                   style={{ paddingRight: "40px" }}

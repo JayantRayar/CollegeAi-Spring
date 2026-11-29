@@ -49,8 +49,8 @@ export default function ProfilePage() {
       setPasswordNotice({ type: "error", text: "Current password is required." });
       return;
     }
-    if (newPassword.length < 6) {
-      setPasswordNotice({ type: "error", text: "New password must be at least 6 characters." });
+    if (newPassword.length < 8) {
+      setPasswordNotice({ type: "error", text: "New password must be at least 8 characters." });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -190,7 +190,7 @@ export default function ProfilePage() {
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
               autoComplete="new-password"
             />
           </label>
