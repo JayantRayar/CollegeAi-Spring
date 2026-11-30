@@ -6,6 +6,7 @@ import com.collegeai.backend.exception.DocumentUploadException;
 import com.collegeai.backend.repository.DocumentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -30,6 +31,7 @@ public class DocumentService {
      * Converts database entities into
      * frontend-safe response DTOs.
      */
+    @Transactional(readOnly = true)
     public List<DocumentResponse> getAllDocuments() {
 
         return documentRepository.findAll()

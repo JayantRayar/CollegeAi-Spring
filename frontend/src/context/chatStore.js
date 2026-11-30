@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import api, { VOICE_API_BASE_URL, getAuthToken, refreshAuthToken } from "../services/api";
+import api, { VOICE_API_BASE_URL, getAuthToken, refreshAuthToken, getApiErrorMessage } from "../services/api";
 
 // Module-level singletons for audio and cancellation management
 let activeAudio = null;
@@ -54,11 +54,38 @@ export const useChatStore = create((set, get) => ({
     isPlayingAudio: state === "speaking"
   }),
 
-  loadConversations: async () => {
+  conversationsLoaded: false,
+  resetChatState: () => {
+    set({
+      conversations: [],
+      conversationsLoaded: false,
+      currentConvId: null,
+      messages: [
+        {
+          role: "assistant",
+          content: "Hello! I am your BMS College of Engineering (BMSCE) personal AI assistant. Every query is cross-checked against official college PDFs and administration documents. If a detail is not in the documents, I provide general intelligence guidance. How can I assist you with BMSCE courses, admissions, hostel, or faculty today?",
+          time: "Just now",
+          type: "COLLEGE_KNOWLEDGE",
+          sources: []
+        }
+      ],
+      isTyping: false
+    });
+  },
+
+  loadConversations: async (force = false) => {
+    if (get().conversationsLoaded && !force) return;
     try {
       const res = await api.get("/api/chat/conversations");
       if (Array.isArray(res.data)) {
-        set({ conversations: res.data });
+        const list = res.data;
+        const activeId = get().currentConvId;
+        const stillExists = !activeId || list.some((c) => c.id === activeId);
+        set({
+          conversations: list,
+          conversationsLoaded: true,
+          ...(stillExists ? {} : { currentConvId: null })
+        });
       }
     } catch (err) {
       console.error("Failed to load conversations:", err);
@@ -83,7 +110,24 @@ export const useChatStore = create((set, get) => ({
         set({ messages: mapped });
       }
     } catch (err) {
-      console.error("Failed to load messages:", err);
+      if (err?.response?.status === 404) {
+        // Clear stale/invalid conversation without losing remaining valid conversations
+        set((state) => ({
+          currentConvId: null,
+          conversations: state.conversations.filter((c) => c.id !== conv.id),
+          messages: [
+            {
+              role: "assistant",
+              content: "That conversation is no longer available. You can start a new chat or select another conversation.",
+              time: "Just now",
+              type: "ERROR",
+              sources: []
+            }
+          ]
+        }));
+      } else {
+        console.error("Failed to load messages:", err);
+      }
     }
   },
 
@@ -117,16 +161,31 @@ export const useChatStore = create((set, get) => ({
       isTyping: true
     }));
 
+    const postChat = (conversationId) =>
+      api.post("/api/chat", { query: clean, conversationId }, { timeout: 45000 });
+
     try {
-      const res = await api.post("/api/chat", {
-        query: clean,
-        conversationId: get().currentConvId
-      });
+      const activeConvId = get().currentConvId;
+      let res;
+      try {
+        res = await postChat(activeConvId);
+      } catch (err) {
+        // Recover gracefully from 404 "Conversation not found" caused by stale/invalid conversationId
+        if (err?.response?.status === 404 && activeConvId != null) {
+          set((state) => ({
+            currentConvId: null,
+            conversations: state.conversations.filter((c) => c.id !== activeConvId)
+          }));
+          res = await postChat(null);
+        } else {
+          throw err;
+        }
+      }
 
       const data = res.data;
-      if (data.conversationId && !get().currentConvId) {
+      if (data.conversationId && get().currentConvId !== data.conversationId) {
         set({ currentConvId: data.conversationId });
-        get().loadConversations();
+        get().loadConversations(true);
       }
 
       const botMsg = {
@@ -142,13 +201,17 @@ export const useChatStore = create((set, get) => ({
       }));
 
       return data;
-    } catch {
+    } catch (err) {
+      const errorMessage = getApiErrorMessage(
+        err,
+        "Unable to complete your request right now. Please try again."
+      );
       set((state) => ({
         messages: [
           ...state.messages,
           {
             role: "assistant",
-            content: "Sorry, I am temporarily unable to reach the BMSCE knowledge base. Please try again shortly.",
+            content: errorMessage,
             type: "ERROR",
             time: "Just now"
           }

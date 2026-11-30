@@ -5,6 +5,7 @@ import com.collegeai.backend.dto.DocumentReindexResult;
 import com.collegeai.backend.entity.Document;
 import com.collegeai.backend.repository.DocumentRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -23,16 +24,16 @@ import java.util.concurrent.CompletableFuture;
 public class DocumentReindexingService {
 
     private final DocumentRepository documentRepository;
-    private final DocumentProcessingService documentProcessingService;
+    private final ObjectProvider<DocumentProcessingService> documentProcessingServiceProvider;
     private final boolean reindexOnStartup;
 
     public DocumentReindexingService(
             DocumentRepository documentRepository,
-            DocumentProcessingService documentProcessingService,
+            ObjectProvider<DocumentProcessingService> documentProcessingServiceProvider,
             @Value("${app.rag.reindex-on-startup:false}") boolean reindexOnStartup
     ) {
         this.documentRepository = documentRepository;
-        this.documentProcessingService = documentProcessingService;
+        this.documentProcessingServiceProvider = documentProcessingServiceProvider;
         this.reindexOnStartup = reindexOnStartup;
     }
 
@@ -42,6 +43,7 @@ public class DocumentReindexingService {
      * activating the new pgvector index version. Existing database records are preserved.
      */
     public DocumentReindexResult reindexAllDocuments() {
+        DocumentProcessingService documentProcessingService = documentProcessingServiceProvider.getObject();
         List<Document> documents = documentRepository.findAll();
         log.info("Starting knowledge-base reindexing for {} document(s) from Cloudinary into pgvector", documents.size());
 

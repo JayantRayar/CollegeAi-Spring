@@ -265,9 +265,9 @@ public class ChatService {
 
         long llmStart = System.currentTimeMillis();
         String context = buildContext(chunks);
-        List<ChatSource> sources = chunks.stream()
+        List<ChatSource> sources = deduplicateSources(chunks.stream()
                 .map(ChatSource::from)
-                .toList();
+                .toList());
 
         try {
             String systemPromptTemplate = """
@@ -471,11 +471,12 @@ public class ChatService {
     }
 
     /**
-     * Filters chunks to only cite pages that actually contain terms from the generated answer.
+     * Filters chunks to only cite pages that actually contain terms from the generated answer,
+     * deduplicated by (documentName, pageNumber) while preserving relevance order.
      */
     private List<ChatSource> filterRelevantSources(String answer, List<RetrievedChunk> chunks) {
         if (chunks.size() <= 1) {
-            return chunks.stream().map(ChatSource::from).toList();
+            return deduplicateSources(chunks.stream().map(ChatSource::from).toList());
         }
         String lowerAnswer = answer.toLowerCase();
         List<ChatSource> matching = chunks.stream()
@@ -492,7 +493,23 @@ public class ChatService {
                 .map(ChatSource::from)
                 .toList();
 
-        return matching.isEmpty() ? chunks.stream().map(ChatSource::from).toList() : matching;
+        return matching.isEmpty()
+                ? deduplicateSources(chunks.stream().map(ChatSource::from).toList())
+                : deduplicateSources(matching);
+    }
+
+    private List<ChatSource> deduplicateSources(List<ChatSource> sources) {
+        if (sources == null || sources.size() <= 1) {
+            return sources == null ? List.of() : sources;
+        }
+        java.util.Map<String, ChatSource> unique = new java.util.LinkedHashMap<>();
+        for (ChatSource src : sources) {
+            String name = src.getDocumentName() != null ? src.getDocumentName().trim() : "";
+            Integer page = src.getPageNumber();
+            String key = name.toLowerCase() + "#" + (page != null ? page : 0);
+            unique.putIfAbsent(key, src);
+        }
+        return List.copyOf(unique.values());
     }
 
     /**

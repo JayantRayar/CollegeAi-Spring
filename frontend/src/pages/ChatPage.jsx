@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
 import VoiceAssistantModal from "../components/VoiceAssistantModal";
+import MarkdownMessage from "../components/MarkdownMessage";
 import { useAuth } from "../context/AuthContext";
 import { useChatStore } from "../context/chatStore";
 import {
@@ -247,11 +248,11 @@ export default function ChatPage() {
                     className={`bubble ${isUser ? "mine" : ""}`}
                     style={{
                       maxWidth: "85%",
-                      whiteSpace: "pre-wrap",
+                      whiteSpace: isUser ? "pre-wrap" : "normal",
                       wordBreak: "break-word"
                     }}
                   >
-                    {m.content}
+                    {isUser ? m.content : <MarkdownMessage content={m.content} />}
                   </div>
 
                   {!isUser && (
@@ -321,39 +322,50 @@ export default function ChatPage() {
                         <ThumbsDown size={12} />
                       </button>
 
-                      {/* PDF Citations */}
-                      {m.sources && m.sources.length > 0 && (
-                        <div
-                          style={{
-                            width: "100%",
-                            marginTop: "6px",
-                            padding: "8px 12px",
-                            borderRadius: "6px",
-                            background: "var(--sage)",
-                            fontSize: "12px",
-                            color: "var(--teal)"
-                          }}
-                        >
-                          <strong style={{ display: "flex", alignItems: "center", gap: "4px", marginBottom: "4px" }}>
-                            <FileText size={13} /> Grounded Sources:
-                          </strong>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                            {m.sources.map((s, sIdx) => (
-                              <span
-                                key={sIdx}
-                                style={{
-                                  background: "white",
-                                  border: "1px solid #dfe5de",
-                                  padding: "2px 8px",
-                                  borderRadius: "4px"
-                                }}
-                              >
-                                {s.documentName || s.name || "BMSCE Document"} (Pg {s.pageNumber || s.page || 1})
-                              </span>
-                            ))}
+                      {/* PDF Citations (deduplicated by documentName + pageNumber) */}
+                      {m.sources && m.sources.length > 0 && (() => {
+                        const seen = new Set();
+                        const uniqueSources = m.sources.filter((s) => {
+                          const docName = (s.documentName || s.name || "BMSCE Document").trim();
+                          const page = s.pageNumber || s.page || 1;
+                          const key = `${docName.toLowerCase()}#${page}`;
+                          if (seen.has(key)) return false;
+                          seen.add(key);
+                          return true;
+                        });
+                        return (
+                          <div
+                            style={{
+                              width: "100%",
+                              marginTop: "6px",
+                              padding: "8px 12px",
+                              borderRadius: "6px",
+                              background: "var(--sage)",
+                              fontSize: "12px",
+                              color: "var(--teal)"
+                            }}
+                          >
+                            <strong style={{ display: "flex", alignItems: "center", gap: "4px", marginBottom: "4px" }}>
+                              <FileText size={13} /> Grounded Sources:
+                            </strong>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                              {uniqueSources.map((s, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  style={{
+                                    background: "white",
+                                    border: "1px solid #dfe5de",
+                                    padding: "2px 8px",
+                                    borderRadius: "4px"
+                                  }}
+                                >
+                                  {s.documentName || s.name || "BMSCE Document"} (Pg {s.pageNumber || s.page || 1})
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

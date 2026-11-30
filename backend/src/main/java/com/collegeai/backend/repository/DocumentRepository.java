@@ -20,6 +20,8 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
             @Param("documentId") Long documentId
     );
 
+    long countByStatus(DocumentStatus status);
+
     @Modifying
     @Query("""
             UPDATE Document d

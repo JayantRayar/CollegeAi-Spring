@@ -19,6 +19,10 @@ public class DocumentIndexVersionService {
     private final DocumentRepository documentRepository;
     private final DocumentIndexVersionRepository versionRepository;
 
+    private static final long ACTIVE_VERSION_CACHE_TTL_MS = 60_000L;
+    private volatile List<Long> cachedActiveVersionIds;
+    private volatile long activeVersionCacheTimestampMs = 0L;
+
 
     @Transactional
     public DocumentIndexVersion createStagingVersion(Long documentId) {
@@ -48,16 +52,30 @@ public class DocumentIndexVersionService {
     }
 
     /**
-     * Returns IDs of all active index versions.
+     * Returns IDs of all active index versions (short-TTL cached to avoid
+     * redundant DB round-trips on every RAG query).
      * Only these versions should be eligible for chatbot retrieval.
      */
+    @Transactional(readOnly = true)
     public List<Long> getActiveVersionIds() {
-
-        return versionRepository
+        long now = System.currentTimeMillis();
+        List<Long> cached = cachedActiveVersionIds;
+        if (cached != null && (now - activeVersionCacheTimestampMs) < ACTIVE_VERSION_CACHE_TTL_MS) {
+            return cached;
+        }
+        List<Long> fresh = versionRepository
                 .findAllByStatus(DocumentIndexVersionStatus.ACTIVE)
                 .stream()
                 .map(DocumentIndexVersion::getId)
                 .toList();
+        cachedActiveVersionIds = fresh;
+        activeVersionCacheTimestampMs = now;
+        return fresh;
+    }
+
+    public void invalidateActiveVersionCache() {
+        cachedActiveVersionIds = null;
+        activeVersionCacheTimestampMs = 0L;
     }
 
     @Transactional
@@ -115,6 +133,7 @@ public class DocumentIndexVersionService {
 
         versionRepository.saveAll(activeVersions);
         versionRepository.save(version);
+        invalidateActiveVersionCache();
     }
 
     @Transactional(readOnly = true)

@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import Marquee from "../components/Marquee";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../services/api";
+import { API_BASE_URL, getApiErrorMessage, wakeUpBackend } from "../services/api";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
 function AuthHeader() {
@@ -67,12 +67,16 @@ function SocialButton() {
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login } = useAuth();
+  const { login, backendWaking } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    wakeUpBackend();
+  }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -87,7 +91,7 @@ export function LoginPage() {
       const destination = location.state?.from?.pathname || (userData?.role === "ADMIN" ? "/admin" : "/dashboard");
       navigate(destination, { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || "Invalid credentials. Please verify your email and password.");
+      setError(getApiErrorMessage(err, "Invalid credentials. Please verify your email and password."));
     } finally {
       setLoading(false);
     }
@@ -158,8 +162,13 @@ export function LoginPage() {
               disabled={loading}
               style={{ width: "100%", marginTop: "12px" }}
             >
-              {loading ? "Signing in…" : "Sign in"}
+              {loading ? (backendWaking ? "Waking up server…" : "Signing in…") : "Sign in"}
             </button>
+            {loading && backendWaking && (
+              <small className="muted" style={{ display: "block", textAlign: "center", marginTop: "8px" }}>
+                Server is waking up after inactivity — this may take a few seconds.
+              </small>
+            )}
           </form>
 
           <SocialButton />
@@ -181,13 +190,17 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const navigate = useNavigate();
-  const { register } = useAuth();
+  const { register, backendWaking } = useAuth();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    wakeUpBackend();
+  }, []);
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -203,7 +216,7 @@ export function RegisterPage() {
       await register(trimmedName, trimmedEmail, password);
       navigate("/dashboard", { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || "Registration failed. Please check your information.");
+      setError(getApiErrorMessage(err, "Registration failed. Please check your information."));
     } finally {
       setLoading(false);
     }
@@ -286,8 +299,13 @@ export function RegisterPage() {
               disabled={loading}
               style={{ width: "100%", marginTop: "12px" }}
             >
-              {loading ? "Creating account…" : "Create account"}
+              {loading ? (backendWaking ? "Waking up server…" : "Creating account…") : "Create account"}
             </button>
+            {loading && backendWaking && (
+              <small className="muted" style={{ display: "block", textAlign: "center", marginTop: "8px" }}>
+                Server is waking up after inactivity — this may take a few seconds.
+              </small>
+            )}
           </form>
 
           <SocialButton />

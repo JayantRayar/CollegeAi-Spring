@@ -255,13 +255,25 @@ export default function AdminPage() {
     }
   };
 
+  // Track which tabs have been loaded to eliminate duplicate/unnecessary API calls
+  const loadedTabsRef = useRef(new Set());
+
   useEffect(() => {
-    fetchDocs();
-    fetchCampusLocations();
-    fetchUsers();
-    fetchAnalytics();
-    checkVoiceServiceHealth();
-  }, []);
+    if (activeTab === "overview" && !loadedTabsRef.current.has("overview")) {
+      loadedTabsRef.current.add("overview");
+      fetchAnalytics();
+      checkVoiceServiceHealth();
+    } else if (activeTab === "documents" && !loadedTabsRef.current.has("documents")) {
+      loadedTabsRef.current.add("documents");
+      fetchDocs();
+    } else if (activeTab === "campus" && !loadedTabsRef.current.has("campus")) {
+      loadedTabsRef.current.add("campus");
+      fetchCampusLocations();
+    } else if (activeTab === "users" && !loadedTabsRef.current.has("users")) {
+      loadedTabsRef.current.add("users");
+      fetchUsers();
+    }
+  }, [activeTab]);
 
   const switchTab = (t) => {
     setActiveTab(t);

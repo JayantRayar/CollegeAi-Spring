@@ -24,7 +24,7 @@ public class DocumentRetrievalService {
     private static final Logger logger =
             LoggerFactory.getLogger(DocumentRetrievalService.class);
 
-    private static final long RETRIEVAL_TIMEOUT_MS = 4500L;
+    private static final long RETRIEVAL_TIMEOUT_MS = 8000L;
     private static final long CACHE_TTL_MS = 600_000L; // 10 minutes TTL
     private static final int MAX_CACHE_ENTRIES = 1000;
 
@@ -46,28 +46,36 @@ public class DocumentRetrievalService {
 
     private final int topK;
     private final double similarityThreshold;
+    private final boolean prewarmOnStartup;
 
     public DocumentRetrievalService(
             @Lazy VectorStore vectorStore,
             DocumentIndexVersionService documentIndexVersionService,
             @Value("${rag.retrieval.top-k:5}") int topK,
             @Value("${rag.retrieval.similarity-threshold:0.20}")
-            double similarityThreshold
+            double similarityThreshold,
+            @Value("${app.rag.prewarm-on-startup:false}") boolean prewarmOnStartup
     ) {
         this.vectorStore = vectorStore;
         this.documentIndexVersionService = documentIndexVersionService;
         this.topK = topK;
         this.similarityThreshold = similarityThreshold;
+        this.prewarmOnStartup = prewarmOnStartup;
     }
 
     /**
-     * Pre-warms the Gemini embedding model and pgvector connection on startup
-     * to prevent first-query cold start latency spikes.
+     * Optionally pre-warms the Gemini embedding model and pgvector connection
+     * when explicitly enabled, isolated from startup/auth/dashboard initialization.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void preWarmEmbeddingModel() {
+        if (!prewarmOnStartup) {
+            logger.debug("Startup RAG pre-warming is disabled (app.rag.prewarm-on-startup=false).");
+            return;
+        }
         retrievalExecutor.submit(() -> {
             try {
+                Thread.sleep(15000L);
                 logger.info("Pre-warming Gemini embedding model and pgvector connection...");
                 SearchRequest searchRequest = SearchRequest.builder()
                         .query("BMS College of Engineering Bengaluru")
@@ -76,6 +84,8 @@ public class DocumentRetrievalService {
                         .build();
                 vectorStore.similaritySearch(searchRequest);
                 logger.info("Gemini embedding model and pgvector pre-warmed successfully.");
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             } catch (Exception e) {
                 logger.debug("Embedding pre-warming deferred or non-blocking: {}", e.getMessage());
             }

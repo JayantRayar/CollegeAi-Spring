@@ -86,11 +86,13 @@ ENV PORT=8080
 # - -XX:+ExitOnOutOfMemoryError: Fail fast on OOM so the container orchestrator restarts cleanly
 ENV JAVA_OPTS="-XX:+UseContainerSupport \
                -XX:+UseSerialGC \
+               -XX:TieredStopAtLevel=1 \
                -Xms128m \
                -Xmx256m \
                -XX:MaxMetaspaceSize=128m \
-               -XX:ReservedCodeCacheSize=64m \
+               -XX:ReservedCodeCacheSize=48m \
                -Xss512k \
+               -Djava.security.egd=file:/dev/urandom \
                -XX:+ExitOnOutOfMemoryError"
 
 # Expose default port (documentary purposes; Render uses dynamic $PORT)

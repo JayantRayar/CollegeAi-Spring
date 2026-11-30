@@ -2,24 +2,27 @@ package com.collegeai.backend.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
 
 @Component
-@Lazy(false)
 @RequiredArgsConstructor
 @Slf4j
 public class DocumentProcessingScheduler {
 
-    private final DocumentProcessingJobWorkerService workerService;
-    private final DocumentProcessingService documentProcessingService;
+    private final ObjectProvider<DocumentProcessingJobWorkerService> workerServiceProvider;
+    private final ObjectProvider<DocumentProcessingService> documentProcessingServiceProvider;
 
     // Periodically claim and process one pending document job.
-    @Scheduled(fixedDelayString = "${app.document-processing.worker-delay:5000}")
+    @Scheduled(
+            initialDelayString = "${app.document-processing.initial-delay:30000}",
+            fixedDelayString = "${app.document-processing.worker-delay:15000}"
+    )
     public void processNextJob() {
+        DocumentProcessingJobWorkerService workerService = workerServiceProvider.getObject();
 
         Optional<ClaimedDocumentJob> optionalJob =
                 workerService.claimNextJob();
@@ -39,7 +42,7 @@ public class DocumentProcessingScheduler {
         try {
 
             // Execute the existing PDF processing logic.
-            documentProcessingService.processDocument(job.documentId());
+            documentProcessingServiceProvider.getObject().processDocument(job.documentId());
 
         } catch (Exception exception) {
 
@@ -66,12 +69,15 @@ public class DocumentProcessingScheduler {
     }
 
     // Check periodically for jobs abandoned by crashed workers.
-    @Scheduled(fixedDelayString = "${app.document-processing.recovery-delay:60000}")
+    @Scheduled(
+            initialDelayString = "${app.document-processing.initial-delay:30000}",
+            fixedDelayString = "${app.document-processing.recovery-delay:60000}"
+    )
     public void recoverStuckJobs() {
 
         try {
 
-            boolean recovered = workerService.recoverOneStuckJob();
+            boolean recovered = workerServiceProvider.getObject().recoverOneStuckJob();
 
             if (recovered) {
                 log.warn("Recovered one stuck document processing job.");

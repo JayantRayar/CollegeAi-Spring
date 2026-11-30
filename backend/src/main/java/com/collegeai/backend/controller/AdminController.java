@@ -5,6 +5,7 @@ import com.collegeai.backend.dto.UpdateUserRoleRequest;
 import com.collegeai.backend.dto.UserResponse;
 import com.collegeai.backend.entity.ChatMessage;
 import com.collegeai.backend.entity.DocumentStatus;
+import com.collegeai.backend.entity.MessageRole;
 import com.collegeai.backend.entity.Role;
 import com.collegeai.backend.entity.User;
 import com.collegeai.backend.exception.ResourceNotFoundException;
@@ -79,21 +80,20 @@ public class AdminController {
     @GetMapping("/analytics")
     public ResponseEntity<AdminAnalyticsResponse> getAnalytics() {
         long totalUsers = userRepository.count();
-        long totalStudents = userRepository.findAll().stream().filter(u -> u.getRole() == Role.USER).count();
+        long totalStudents = userRepository.countByRole(Role.USER);
         long totalAdmins = totalUsers - totalStudents;
 
         long totalConversations = chatConversationRepository.count();
         long totalMessages = chatMessageRepository.count();
         long totalDocs = documentRepository.count();
-        long processedDocs = documentRepository.findAll().stream().filter(d -> d.getStatus() == DocumentStatus.PROCESSED).count();
+        long processedDocs = documentRepository.countByStatus(DocumentStatus.PROCESSED);
         long totalLocations = campusLocationRepository.count();
 
-        // Retrieve last 10 user chat queries for analytics overview
-        List<ChatMessage> recentUserMessages = chatMessageRepository.findAll(
-                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "createdAt"))
-        ).getContent().stream()
-                .filter(m -> "USER".equalsIgnoreCase(m.getRole().name()))
-                .toList();
+        // Retrieve last 10 user chat queries directly from the database
+        List<ChatMessage> recentUserMessages = chatMessageRepository.findByRoleOrderByCreatedAtDesc(
+                MessageRole.USER,
+                PageRequest.of(0, 10)
+        );
 
         DateTimeFormatter dtf = DateTimeFormatter.ofPattern("MMM dd, HH:mm");
         List<AdminAnalyticsResponse.FrequentQueryDto> queries = recentUserMessages.stream()

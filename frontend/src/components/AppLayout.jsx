@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 
 export default function AppLayout({ children, activePage = "" }) {
-  const { user } = useAuth();
+  const { user, backendWaking } = useAuth();
   const location = useLocation();
   const isAdminPath = location.pathname.startsWith("/admin");
   const isChatPage = (activePage || "").toLowerCase() === "ai assistant";
@@ -52,6 +52,11 @@ export default function AppLayout({ children, activePage = "" }) {
     return (
       <div style={{ height: "100vh", maxHeight: "100vh", overflow: "hidden", display: "flex", flexDirection: "column", background: "var(--ivory)" }}>
         <V6Header />
+        {backendWaking && (
+          <div style={{ background: "#fef3c7", color: "#92400e", padding: "6px 16px", fontSize: "12px", textAlign: "center", borderBottom: "1px solid #fde68a" }}>
+            Waking up server after inactivity — your request will complete shortly…
+          </div>
+        )}
 
         <div className="shell" style={{ flex: 1, minHeight: 0, height: "calc(100vh - 76px)", overflow: "hidden" }}>
           <aside className="side" style={{ height: "100%", overflowY: "auto" }}>
@@ -79,6 +84,11 @@ export default function AppLayout({ children, activePage = "" }) {
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--ivory)" }}>
       <V6Header />
+      {backendWaking && (
+        <div style={{ background: "#fef3c7", color: "#92400e", padding: "6px 16px", fontSize: "12px", textAlign: "center", borderBottom: "1px solid #fde68a" }}>
+          Waking up server after inactivity — your request will complete shortly…
+        </div>
+      )}
 
       <div className="shell">
         <aside className="side">

@@ -1,6 +1,7 @@
 package com.collegeai.backend.controller;
 
 import com.collegeai.backend.dto.*;
+import com.collegeai.backend.entity.DocumentStatus;
 import com.collegeai.backend.entity.MessageRole;
 import com.collegeai.backend.entity.Role;
 import com.collegeai.backend.entity.User;
@@ -308,13 +309,14 @@ public class ProductionEndpointTests {
     @DisplayName("GET /api/admin/analytics - Returns system metrics")
     void testGetAnalyticsEndpoint() {
         when(userRepository.count()).thenReturn(100L);
-        when(userRepository.findAll()).thenReturn(Collections.emptyList());
+        when(userRepository.countByRole(Role.USER)).thenReturn(95L);
         when(chatConversationRepository.count()).thenReturn(50L);
         when(chatMessageRepository.count()).thenReturn(200L);
         when(documentRepository.count()).thenReturn(10L);
-        when(documentRepository.findAll()).thenReturn(Collections.emptyList());
+        when(documentRepository.countByStatus(DocumentStatus.PROCESSED)).thenReturn(8L);
         when(campusLocationRepository.count()).thenReturn(25L);
-        when(chatMessageRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(Collections.emptyList()));
+        when(chatMessageRepository.findByRoleOrderByCreatedAtDesc(eq(MessageRole.USER), any(Pageable.class)))
+                .thenReturn(Collections.emptyList());
 
         ResponseEntity<AdminAnalyticsResponse> response = adminController.getAnalytics();
 

@@ -7,6 +7,7 @@ import com.collegeai.backend.repository.CampusLocationRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -31,6 +32,7 @@ public class CampusLocationService {
     }
 
     // Retrieve all campus locations.
+    @Transactional(readOnly = true)
     public List<CampusLocationResponse> getAllLocations() {
 
         return campusLocationRepository.findAll()
@@ -40,6 +42,7 @@ public class CampusLocationService {
     }
 
     // Retrieve a campus location by ID.
+    @Transactional(readOnly = true)
     public CampusLocationResponse getLocationById(Long id) {
 
         CampusLocation location = findLocationById(id);

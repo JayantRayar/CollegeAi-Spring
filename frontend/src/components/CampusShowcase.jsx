@@ -4,14 +4,21 @@ import { Play, Pause, Volume2, VolumeX } from "lucide-react";
 export default function CampusShowcase({
   className = "",
   videoSrc = "/campus.mp4",
+  posterSrc = "/images/bmsce_campus.jpg",
   defaultTag = "Explore BMSCE • Campus Video"
 }) {
   const videoRef = useRef(null);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  const [hasLoadedVideo, setHasLoadedVideo] = useState(false);
 
   const togglePlay = () => {
     if (!videoRef.current) return;
+    if (!hasLoadedVideo) {
+      setHasLoadedVideo(true);
+      videoRef.current.src = videoSrc;
+      videoRef.current.load();
+    }
     if (isPlaying) {
       videoRef.current.pause();
       setIsPlaying(false);
@@ -34,12 +41,14 @@ export default function CampusShowcase({
     >
       <video
         ref={videoRef}
-        src={videoSrc}
-        autoPlay
-        muted
+        poster={posterSrc}
+        width={1280}
+        height={720}
+        muted={isMuted}
         loop
         playsInline
-        preload="auto"
+        preload="none"
+        loading="lazy"
         aria-label="BMSCE Campus Video"
       />
 

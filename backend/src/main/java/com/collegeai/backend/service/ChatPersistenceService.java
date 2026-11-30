@@ -12,11 +12,13 @@ import com.collegeai.backend.exception.ResourceNotFoundException;
 import com.collegeai.backend.repository.ChatConversationRepository;
 import com.collegeai.backend.repository.ChatMessageRepository;
 import com.collegeai.backend.repository.UserRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.collegeai.backend.dto.ChatMessageResponse;
 import com.collegeai.backend.dto.ChatConversationResponse;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.List;
 
 @Service
@@ -172,15 +174,28 @@ public class ChatPersistenceService {
             String userEmail,
             int limit) {
 
-        if (conversationId == null || userEmail == null) {
+        if (conversationId == null || userEmail == null || limit <= 0) {
             return List.of();
         }
         try {
-            List<ChatMessageResponse> messages = getConversationMessages(conversationId, userEmail);
-            if (messages.size() <= limit) {
-                return messages;
+            User user = userRepository.findByEmail(userEmail).orElse(null);
+            if (user == null) {
+                return List.of();
             }
-            return messages.subList(messages.size() - limit, messages.size());
+            if (conversationRepository.findByIdAndUserId(conversationId, user.getId()).isEmpty()) {
+                return List.of();
+            }
+            List<ChatMessageResponse> recentDesc = messageRepository
+                    .findByConversationIdOrderByCreatedAtDescIdDesc(
+                            conversationId,
+                            PageRequest.of(0, limit)
+                    )
+                    .stream()
+                    .map(ChatMessageResponse::from)
+                    .toList();
+            List<ChatMessageResponse> chronological = new java.util.ArrayList<>(recentDesc);
+            Collections.reverse(chronological);
+            return chronological;
         } catch (Exception e) {
             return List.of();
         }
