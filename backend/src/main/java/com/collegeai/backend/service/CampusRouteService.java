@@ -251,11 +251,17 @@ public class CampusRouteService {
             } else {
 
                 instructionType = "WALK";
+                String turnPrefix = computeTurnInstruction(
+                        i > 0 ? nodeMap.get(routeNodeIds.get(i - 1)) : null,
+                        fromNode,
+                        toNode
+                );
+                String distLabel = distance != null ? " (" + Math.round(distance) + " m)" : "";
 
-                instruction = "Walk from "
-                        + fromNode.getName()
-                        + " to "
-                        + toNode.getName() + ".";
+                instruction = turnPrefix
+                        + " toward "
+                        + toNode.getName()
+                        + distLabel + ".";
             }
 
             instructions.add(new RouteInstructionResponse(
@@ -283,6 +289,47 @@ public class CampusRouteService {
         ));
 
         return instructions;
+    }
+
+    private String computeTurnInstruction(MapNode prevNode, MapNode fromNode, MapNode toNode) {
+        if (fromNode.getXCoordinate() == null || fromNode.getYCoordinate() == null
+                || toNode.getXCoordinate() == null || toNode.getYCoordinate() == null) {
+            return "Walk";
+        }
+        double bearingTo = bearingDegrees(
+                fromNode.getYCoordinate(), fromNode.getXCoordinate(),
+                toNode.getYCoordinate(), toNode.getXCoordinate()
+        );
+        if (prevNode == null || prevNode.getXCoordinate() == null || prevNode.getYCoordinate() == null) {
+            return "Head " + compassDirection(bearingTo);
+        }
+        double bearingPrev = bearingDegrees(
+                prevNode.getYCoordinate(), prevNode.getXCoordinate(),
+                fromNode.getYCoordinate(), fromNode.getXCoordinate()
+        );
+        double diff = ((bearingTo - bearingPrev) + 540.0) % 360.0 - 180.0;
+        if (diff > 35 && diff <= 135) {
+            return "Turn right";
+        } else if (diff < -35 && diff >= -135) {
+            return "Turn left";
+        } else if (Math.abs(diff) > 135) {
+            return "Turn around";
+        }
+        return "Continue straight";
+    }
+
+    private double bearingDegrees(double lat1, double lon1, double lat2, double lon2) {
+        double p1 = Math.toRadians(lat1);
+        double p2 = Math.toRadians(lat2);
+        double dl = Math.toRadians(lon2 - lon1);
+        double y = Math.sin(dl) * Math.cos(p2);
+        double x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+        return (Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0;
+    }
+
+    private String compassDirection(double bearing) {
+        String[] dirs = {"North", "North-East", "East", "South-East", "South", "South-West", "West", "North-West"};
+        return dirs[(int) Math.round(bearing / 45.0) % 8];
     }
 
     // Existing routing method using map node IDs.

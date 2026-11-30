@@ -627,6 +627,12 @@ input:focus, select:focus, textarea:focus {
   margin-top: 4px;
 }
 
+/* Desktop landing scene offset (must precede responsive media queries) */
+.landing-scene {
+  width: 120%;
+  transform: translateX(-150px);
+}
+
 /* Responsive queries */
 @media (max-width: 1000px) {
   header.v6-header {
@@ -665,12 +671,17 @@ input:focus, select:focus, textarea:focus {
     min-height: auto;
     aspect-ratio: 16 / 9;
     width: 100%;
+    max-width: 100%;
+    margin-inline: auto;
   }
   .scene video {
     object-fit: contain;
+    object-position: center;
   }
   .landing-scene {
     width: 100%;
+    max-width: 100%;
+    margin-inline: auto;
     transform: none;
   }
   .grid {
@@ -724,8 +735,4 @@ input:focus, select:focus, textarea:focus {
     padding-left: 0;
     animation: none;
   }
-}
-.landing-scene {
-  width: 120%;
-  transform: translateX(-150px);
 }
