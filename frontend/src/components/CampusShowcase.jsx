@@ -4,27 +4,20 @@ import { Play, Pause, Volume2, VolumeX } from "lucide-react";
 export default function CampusShowcase({
   className = "",
   videoSrc = "/campus.mp4",
-  posterSrc = "/images/bmsce_campus.jpg",
-  defaultTag = "Explore BMSCE • Campus Video"
+  posterSrc = "/images/bmsce_campus.jpg"
 }) {
   const videoRef = useRef(null);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
-  const [hasLoadedVideo, setHasLoadedVideo] = useState(false);
 
   const togglePlay = () => {
     if (!videoRef.current) return;
-    if (!hasLoadedVideo) {
-      setHasLoadedVideo(true);
-      videoRef.current.src = videoSrc;
-      videoRef.current.load();
-    }
-    if (isPlaying) {
-      videoRef.current.pause();
-      setIsPlaying(false);
-    } else {
+    if (videoRef.current.paused) {
       videoRef.current.play().catch(() => {});
       setIsPlaying(true);
+    } else {
+      videoRef.current.pause();
+      setIsPlaying(false);
     }
   };
 
@@ -41,18 +34,19 @@ export default function CampusShowcase({
     >
       <video
         ref={videoRef}
+        src={videoSrc}
         poster={posterSrc}
         width={1280}
         height={720}
+        autoPlay
         muted={isMuted}
         loop
         playsInline
-        preload="none"
-        loading="lazy"
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
         aria-label="BMSCE Campus Video"
       />
-
-      <span className="tag">{defaultTag}</span>
 
       <div
         style={{

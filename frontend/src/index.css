@@ -641,15 +641,37 @@ input:focus, select:focus, textarea:focus {
   }
 }
 
+@media (max-width: 1024px) {
+  .landing-scene {
+    width: 100%;
+    transform: none;
+  }
+}
+
 @media (max-width: 750px) {
   .hero {
     grid-template-columns: 1fr;
+    min-height: auto;
+    gap: 0;
   }
   .copy {
-    padding: 35px 6%;
+    padding: 28px 5%;
   }
-  .scene {
-    min-height: 320px;
+  .copy h1 {
+    font-size: clamp(28px, 8vw, 40px);
+  }
+  .scene,
+  .dashboard-scene {
+    min-height: auto;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+  }
+  .scene video {
+    object-fit: contain;
+  }
+  .landing-scene {
+    width: 100%;
+    transform: none;
   }
   .grid {
     grid-template-columns: 1fr;
@@ -685,6 +707,8 @@ input:focus, select:focus, textarea:focus {
   }
   .strip, footer.v6-footer {
     flex-wrap: wrap;
+    padding: 16px 5%;
+    gap: 10px 16px;
   }
 }
 
