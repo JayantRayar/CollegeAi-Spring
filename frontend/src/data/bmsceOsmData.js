@@ -393,7 +393,24 @@ export function findNearestGraphNode(lat, lon, places = VERIFIED_BMSCE_LOCATIONS
   return best ? { node: best, distanceMeters: Math.round(bestDist) } : null;
 }
 
-function bearingDegrees(lat1, lon1, lat2, lon2) {
+export const WALKING_SPEED_MPS = 80 / 60; // ~1.33 m/s average campus walking speed
+
+export function formatDistance(meters) {
+  const m = Math.max(0, Math.round(meters || 0));
+  if (m >= 1000) {
+    return `${(m / 1000).toFixed(2)} km`;
+  }
+  return `${m} m`;
+}
+
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 45) return "< 1 min";
+  const mins = Math.ceil(s / 60);
+  return `${mins} min`;
+}
+
+export function bearingDegrees(lat1, lon1, lat2, lon2) {
   const toRad = (d) => (d * Math.PI) / 180;
   const p1 = toRad(lat1);
   const p2 = toRad(lat2);
@@ -406,6 +423,173 @@ function bearingDegrees(lat1, lon1, lat2, lon2) {
 function compassDirection(bearing) {
   const dirs = ["North", "North-East", "East", "South-East", "South", "South-West", "West", "North-West"];
   return dirs[Math.round(bearing / 45) % 8];
+}
+
+// Local equirectangular projection to compute shortest distance from point P to segment AB
+export function distanceToSegmentMeters(lat, lon, lat1, lon1, lat2, lon2) {
+  const cosLat = Math.cos(((lat1 + lat2) / 2) * (Math.PI / 180));
+  const mPerDegLat = 111320;
+  const mPerDegLon = 111320 * cosLat;
+
+  const ax = (lon1 - lon) * mPerDegLon;
+  const ay = (lat1 - lat) * mPerDegLat;
+  const bx = (lon2 - lon) * mPerDegLon;
+  const by = (lat2 - lat) * mPerDegLat;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+
+  let t = 0;
+  if (lenSq > 0) {
+    t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lenSq));
+  }
+
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  const distanceMeters = Math.hypot(projX, projY);
+
+  return {
+    distanceMeters,
+    t,
+    projLat: lat1 + t * (lat2 - lat1),
+    projLon: lon1 + t * (lon2 - lon1),
+  };
+}
+
+export function buildStructuredSteps(routeNodes) {
+  if (!Array.isArray(routeNodes) || routeNodes.length < 2) return [];
+  const steps = [];
+
+  steps.push({
+    id: 0,
+    maneuver: "start",
+    instruction: `Start at ${routeNodes[0].name}.`,
+    distanceMeters: 0,
+    durationSeconds: 0,
+    fromNode: routeNodes[0],
+    toNode: routeNodes[0],
+    bearing: bearingDegrees(
+      routeNodes[0].latitude,
+      routeNodes[0].longitude,
+      routeNodes[1].latitude,
+      routeNodes[1].longitude
+    ),
+  });
+
+  for (let i = 0; i < routeNodes.length - 1; i++) {
+    const fromN = routeNodes[i];
+    const toN = routeNodes[i + 1];
+    const segDist = Math.round(haversineMeters(fromN.latitude, fromN.longitude, toN.latitude, toN.longitude));
+    const bTo = bearingDegrees(fromN.latitude, fromN.longitude, toN.latitude, toN.longitude);
+
+    let maneuver = "straight";
+    let prefix;
+    if (i === 0) {
+      prefix = `Head ${compassDirection(bTo)}`;
+    } else {
+      const prevN = routeNodes[i - 1];
+      const bPrev = bearingDegrees(prevN.latitude, prevN.longitude, fromN.latitude, fromN.longitude);
+      const diff = ((bTo - bPrev) + 540) % 360 - 180;
+      if (diff > 135 || diff < -135) {
+        maneuver = "uturn";
+        prefix = "Turn around";
+      } else if (diff > 45) {
+        maneuver = "right";
+        prefix = "Turn right";
+      } else if (diff > 20) {
+        maneuver = "slight-right";
+        prefix = "Bear right";
+      } else if (diff < -45) {
+        maneuver = "left";
+        prefix = "Turn left";
+      } else if (diff < -20) {
+        maneuver = "slight-left";
+        prefix = "Bear left";
+      } else {
+        maneuver = "straight";
+        prefix = "Continue straight";
+      }
+    }
+
+    steps.push({
+      id: i + 1,
+      maneuver,
+      instruction: `${prefix} toward ${toN.name} (${segDist} m).`,
+      distanceMeters: segDist,
+      durationSeconds: Math.max(1, Math.round(segDist / WALKING_SPEED_MPS)),
+      fromNode: fromN,
+      toNode: toN,
+      bearing: bTo,
+      segmentIndex: i,
+    });
+  }
+
+  const last = routeNodes[routeNodes.length - 1];
+  steps.push({
+    id: steps.length,
+    maneuver: "arrive",
+    instruction: `Arrive at ${last.name}.`,
+    distanceMeters: 0,
+    durationSeconds: 0,
+    fromNode: last,
+    toNode: last,
+    bearing: steps[steps.length - 1]?.bearing ?? 0,
+  });
+
+  return steps;
+}
+
+export function computeRouteProgress(lat, lon, coordsLatLon, steps = []) {
+  if (!Array.isArray(coordsLatLon) || coordsLatLon.length < 2) return null;
+
+  let minDeviationMeters = Infinity;
+  let closestSegmentIndex = 0;
+  let bestProj = { projLat: coordsLatLon[0][0], projLon: coordsLatLon[0][1], t: 0 };
+
+  for (let i = 0; i < coordsLatLon.length - 1; i++) {
+    const [lat1, lon1] = coordsLatLon[i];
+    const [lat2, lon2] = coordsLatLon[i + 1];
+    const res = distanceToSegmentMeters(lat, lon, lat1, lon1, lat2, lon2);
+    if (res.distanceMeters < minDeviationMeters) {
+      minDeviationMeters = res.distanceMeters;
+      closestSegmentIndex = i;
+      bestProj = res;
+    }
+  }
+
+  const [segEndLat, segEndLon] = coordsLatLon[closestSegmentIndex + 1];
+  const distToSegEnd = haversineMeters(bestProj.projLat, bestProj.projLon, segEndLat, segEndLon);
+
+  let remainingMeters = distToSegEnd;
+  for (let i = closestSegmentIndex + 1; i < coordsLatLon.length - 1; i++) {
+    remainingMeters += haversineMeters(
+      coordsLatLon[i][0],
+      coordsLatLon[i][1],
+      coordsLatLon[i + 1][0],
+      coordsLatLon[i + 1][1]
+    );
+  }
+
+  const dest = coordsLatLon[coordsLatLon.length - 1];
+  const directToDest = haversineMeters(lat, lon, dest[0], dest[1]);
+
+  // Step 0 is "Start", Steps 1..N-1 correspond to segments 0..N-2, Step N is "Arrive"
+  const activeStepIdx = Math.min(
+    Math.max(1, closestSegmentIndex + 1),
+    Math.max(1, steps.length - 1)
+  );
+
+  return {
+    minDeviationMeters: Math.round(minDeviationMeters),
+    closestSegmentIndex,
+    projectedPoint: [bestProj.projLat, bestProj.projLon],
+    remainingDistanceMeters: Math.round(remainingMeters),
+    remainingSeconds: Math.max(0, Math.round(remainingMeters / WALKING_SPEED_MPS)),
+    distanceToNextTurnMeters: Math.round(distToSegEnd),
+    distanceToDestinationMeters: Math.round(directToDest),
+    currentStepIndex: activeStepIdx,
+  };
 }
 
 export function calculateOsmWalkingRoute(startNodeId, endNodeId, places = VERIFIED_BMSCE_LOCATIONS) {
@@ -461,33 +645,14 @@ export function calculateOsmWalkingRoute(startNodeId, endNodeId, places = VERIFI
   if (pathIds[0] !== startNodeId) return null;
 
   const routeNodes = pathIds.map((id) => nodesMap.get(id)).filter(Boolean);
-  const instructions = [];
-  instructions.push(`Start at ${routeNodes[0].name}.`);
-
-  for (let i = 0; i < routeNodes.length - 1; i++) {
-    const fromN = routeNodes[i];
-    const toN = routeNodes[i + 1];
-    const segDist = Math.round(haversineMeters(fromN.latitude, fromN.longitude, toN.latitude, toN.longitude));
-    const bTo = bearingDegrees(fromN.latitude, fromN.longitude, toN.latitude, toN.longitude);
-    let prefix;
-    if (i === 0) {
-      prefix = `Head ${compassDirection(bTo)}`;
-    } else {
-      const prevN = routeNodes[i - 1];
-      const bPrev = bearingDegrees(prevN.latitude, prevN.longitude, fromN.latitude, fromN.longitude);
-      const diff = ((bTo - bPrev) + 540) % 360 - 180;
-      if (diff > 35 && diff <= 135) prefix = "Turn right";
-      else if (diff < -35 && diff >= -135) prefix = "Turn left";
-      else if (Math.abs(diff) > 135) prefix = "Turn around";
-      else prefix = "Continue straight";
-    }
-    instructions.push(`${prefix} toward ${toN.name} (${segDist} m).`);
-  }
-  instructions.push(`Arrive at ${routeNodes[routeNodes.length - 1].name}.`);
+  const steps = buildStructuredSteps(routeNodes);
+  const totalDistanceMeters = Math.round(dist.get(endNodeId));
 
   return {
-    totalDistanceMeters: Math.round(dist.get(endNodeId)),
+    totalDistanceMeters,
+    estimatedSeconds: Math.max(1, Math.round(totalDistanceMeters / WALKING_SPEED_MPS)),
     routeNodes,
-    instructions,
+    instructions: steps.map((s) => s.instruction),
+    steps,
   };
 }
